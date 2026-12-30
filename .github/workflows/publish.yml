@@ -30,3 +30,18 @@ jobs:
           path: site
       - id: publish
         uses: actions/deploy-pages@v5
+      - name: Check the public site against the published build
+        env:
+          SITE_URL: ${{ steps.publish.outputs.page_url }}
+        run: |
+          for attempt in $(seq 1 18)
+          do
+            if curl --proto '=https' --max-time 10 -fsSL "${SITE_URL}?build=${GITHUB_SHA}" -o "$RUNNER_TEMP/public.html" && cmp -s index.html "$RUNNER_TEMP/public.html"
+            then
+              echo "Public HTML matches this build."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The public URL did not serve the expected build."
+          exit 1
