@@ -1,0 +1,13 @@
+/build/
+/dist/
+/web/engine.wasm
+/node_modules/
+.blood/
+*.exe
+*.pdb
+*.dll
+*.obj
+*.log
+.env*
+.DS_Store
+Thumbs.db

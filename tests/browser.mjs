@@ -1,0 +1,125 @@
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { server } from '../scripts/serve.mjs';
+
+const browser = await chromium.launch();
+const errors = [];
+try {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const p = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+  p.setDefaultTimeout(6500);
+  p.on('pageerror', e => errors.push(e.message));
+  const click = selector => p.locator(selector).click();
+  const label = selector => p.locator(selector).innerText();
+  const waitForChart = () => p.waitForSelector('#ticker svg');
+  const button = (scope, text) => p.locator(scope).getByRole('button', { name: text, exact: true });
+  const draw = async (a, b) => {
+    await p.mouse.move(...a);
+    await p.mouse.down();
+    await p.mouse.move(...b, { steps: 10 });
+    await p.mouse.up();
+  };
+
+  await p.goto(origin);
+  await waitForChart();
+  assert.equal(await label('#symbol'), 'BTCUSD');
+  assert.equal(await p.locator('#pairs .current').count(), 1);
+  const initial = await label('#ohlc');
+  await p.mouse.move(301, 280);
+  await p.waitForFunction(old => document.querySelector('#ohlc').innerText !== old, initial);
+  await p.mouse.wheel(0, -135);
+  await draw([350, 300], [520, 310]);
+  await click('#fit');
+  await click('#trend');
+  await draw([210, 310], [570, 180]);
+  const savedMarks = () => p.evaluate(() => JSON.parse(localStorage.getItem('bloodchart.draw.demo.BTC.60')).length);
+  assert.equal(await savedMarks(), 1);
+  await p.reload();
+  await waitForChart();
+  assert.ok(await p.locator('#undo').isEnabled());
+  await click('#undo');
+  assert.equal(await savedMarks(), 0);
+  await click('#redo');
+  assert.equal(await savedMarks(), 1);
+  console.log('Passed chart inspection, pan, zoom, drawing, reload, undo and redo');
+
+  await p.locator('#pairs .row').nth(1).click();
+  assert.equal(await label('#symbol'), 'ETHUSD');
+  assert.ok(await p.locator('#undo').isDisabled());
+  await button('#intervals', '4h').click();
+  assert.match(await label('#ticker'), /4h/);
+  await click('#studies');
+  await p.fill('#emaPeriod', '9');
+  await p.check('#bands');
+  await p.uncheck('#rsi');
+  await click('#indicators button');
+  await p.waitForSelector('#rsiLabel', { state: 'hidden' });
+  assert.match(await label('#values'), /EMA 9/);
+  assert.match(await label('#values'), /BB 20/);
+  await click('#type');
+  await button('#menu', 'Area').click();
+  await button('#ranges', '1M').click();
+  assert.equal(await button('#ranges', '1M').getAttribute('aria-pressed'), 'true');
+  await click('#replay');
+  assert.equal(await p.locator('#pairs button').count(), 0);
+  const timestamp = await label('#at');
+  assert.match(timestamp, /^.+ UTC$/);
+  assert.equal((await label('.history:nth-child(2) span:first-child')).replace(/\s+/g, ' '),
+    timestamp.replace(/ UTC$/, '').replace(/\s+/g, ' '));
+  await click('#next');
+  assert.notEqual(await label('#at'), timestamp);
+  await click('#prev');
+  assert.equal(await label('#at'), timestamp);
+  await click('#exit');
+  await click('#symbol');
+  await p.fill('#query', 'solana');
+  await p.press('#query', 'Enter');
+  assert.equal(await label('#symbol'), 'SOLUSD');
+  console.log('Passed symbol, timeframe, indicators, area, range, replay and search');
+
+  await p.route('https://api.kraken.com/**', route => route.abort());
+  await click('#source');
+  await p.locator('#menu button').filter({ hasText: 'Kraken' }).click();
+  await p.waitForSelector('#toast');
+  assert.match(await label('#toast'), /Kraken unavailable/);
+  assert.equal(await label('#source'), 'Demo');
+  assert.equal(await label('#symbol'), 'SOLUSD');
+
+  const csv = 'time,open,high,low,close,volume\n300,3,6,2,5,9\n600,5,8,4,7,10\n';
+  await p.setInputFiles('#csv', { name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await p.waitForFunction(() => document.title.startsWith('CSV'));
+  assert.match(await label('#detail'), /7\.00/);
+  const png = p.waitForEvent('download');
+  await click('#camera');
+  assert.equal((await png).suggestedFilename(), 'CSV.png');
+  await click('#source');
+  const output = p.waitForEvent('download');
+  await button('#menu', 'Export CSV').click();
+  const exported = await (await output).createReadStream();
+  let text = '';
+  for await (const chunk of exported) text += chunk;
+  assert.equal(text, csv.trim());
+  console.log('Passed offline failure recovery, import, PNG and CSV round trip');
+
+  await p.setViewportSize({ width: 375, height: 780 });
+  await p.context().setOffline(true);
+  await p.goto(new URL('../dist/BloodChart.html', import.meta.url).href);
+  await waitForChart();
+  assert.ok(await p.locator('#side').isHidden());
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click('#intervalMenu');
+  await button('#menu', '1D').click();
+  assert.match(await label('#ticker'), /1D/);
+  await click('#sidebar');
+  await p.locator('#pairs .row').nth(1).click();
+  assert.equal(await label('#symbol'), 'ETHUSD');
+  assert.ok(await p.locator('#side').isHidden());
+  assert.deepEqual(errors, []);
+  console.log('Passed offline single-file build and phone navigation');
+} finally {
+  server.close();
+  await browser.close();
+}

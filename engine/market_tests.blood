@@ -1,0 +1,51 @@
+namespace bloodchart
+
+test "candles split on UTC boundaries, combine OHLCV and skip gaps" {
+    let rows: Vec<f64> = [
+        300.0, 5.0, 8.0, 4.0, 6.0, 14.0,
+        600.0, 6.0, 7.0, 3.0, 4.0, 22.0,
+        1800.0, 4.0, 9.0, 4.0, 8.0, 17.0
+    ]
+    let out: Vec<f64> = Vec.filled(rows.len(), 0.0)
+    assert candles(rows, mut out, 900) == 2
+    assert out[0] == 0.0
+    assert out[1] == 5.0
+    assert out[2] == 8.0
+    assert out[3] == 3.0
+    assert out[4] == 4.0
+    assert out[5] == 36.0
+    assert out[6] == 1800.0
+}
+
+test "weeks roll over on Monday, never Thursday" {
+    let rows: Vec<f64> = [
+        950399.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+        950400.0, 1.0, 1.0, 1.0, 1.0, 1.0
+    ]
+    let out: Vec<f64> = Vec.filled(12, 0.0)
+    assert candles(rows, mut out, 604800) == 2
+    assert out[0] == 345600.0 && out[6] == 950400.0
+}
+
+test "bad prices and duplicate timestamps report their original row" {
+    let rows: Vec<f64> = [
+        300.0, 5.0, 8.0, 4.0, 6.0, 14.0,
+        300.0, 6.0, 7.0, 3.0, 4.0, 22.0
+    ]
+    let out: Vec<f64> = Vec.filled(12, 0.0)
+    assert candles(rows, mut out, 0) == -2
+    rows[2] = 4.0
+    assert candles(rows, mut out, 0) == -1
+    rows[2] = std.f64.NAN
+    assert candles(rows, mut out, 0) == -1
+}
+
+test "watchlist and chart use the same synthetic tail" (seed: u64) {
+    let preview: Vec<f64> = Vec.filled(18, 0.0)
+    let history: Vec<f64> = Vec.filled(300, 0.0)
+    demo(mut preview, seed.to_u32(), 800.0, 100000.0)
+    demo(mut history, seed.to_u32(), 800.0, 100000.0)
+    assert preview == history.slice(282, 300)
+    let out: Vec<f64> = Vec.filled(300, 0.0)
+    assert candles(history, mut out, 0) == 50
+}

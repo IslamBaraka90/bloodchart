@@ -1,0 +1,81 @@
+namespace bloodchart
+
+/// Every row is [UTC seconds, open, high, low, close, base volume].
+pub const WIDTH: u64 = 6
+
+priv fn valid(row: [f64], i: u64) -> bool {
+    for j in i..i + WIDTH {
+        if !row[j].is_finite() { return false }
+    }
+    let time = row[i]
+    let open = row[i + 1]
+    let high = row[i + 2]
+    let low = row[i + 3]
+    let close = row[i + 4]
+    time >= 0.0 && time <= 253402300799.0 && time.floor() == time &&
+        low >= 1.0e-12 && low <= open && low <= close && open <= high && close <= high &&
+        high <= 1.0e20 && row[i + 5] >= 0.0 && row[i + 5] <= 1.0e30
+}
+
+/// Return written row count, zero on a buffer error, or negative one-based bad row.
+/// An interval of zero preserves source timestamps. Empty periods stay empty.
+@export("bc_candles")
+pub fn candles(rows: [f64], mut out: [f64], seconds: u32) -> i32 {
+    if rows.len() % WIDTH != 0 || out.len() < rows.len() { return 0 }
+    let step = seconds.to_f64()
+    // The epoch was a Thursday. Monday weeks start three days before it.
+    let offset = if seconds == 604800 { 259200.0 } else { 0.0 }
+    let count: u64 = 0
+    for n in 0..rows.len() / WIDTH {
+        let i = n * WIDTH
+        if !valid(rows, i) || (n > 0 && rows[i] <= rows[i - WIDTH]) {
+            return -(n + 1).to_i32()
+        }
+        let bucket = if seconds == 0 { rows[i] } else {
+            ((rows[i] + offset) / step).floor() * step - offset
+        }
+        if count == 0 || bucket != out[(count - 1) * WIDTH] {
+            let pos = count * WIDTH
+            out[pos] = bucket
+            for j in 1..WIDTH { out[pos + j] = rows[i + j] }
+            count += 1
+        } else {
+            let pos = (count - 1) * WIDTH
+            out[pos + 2] = std.num.max(out[pos + 2], rows[i + 2])
+            out[pos + 3] = std.num.min(out[pos + 3], rows[i + 3])
+            out[pos + 4] = rows[i + 4]
+            out[pos + 5] += rows[i + 5]
+        }
+    }
+    count.to_i32()
+}
+
+/// Build synthetic five-minute bars backwards from a fixed closing quote.
+/// A short watchlist preview is exactly the tail of the full demo history.
+@export("bc_demo")
+pub fn demo(mut rows: [f64], seed: u32, price: f64, end_time: f64) {
+    let rng = std.rand.seeded(seed.to_u64())
+    let close = price
+    let drift = 0.0
+    let volatility = 0.0012
+    let size = rows.len() / WIDTH
+    for n in 0..size {
+        if n % 47 == 0 {
+            drift = rng.range_f64(-0.00024, 0.00024)
+            volatility = rng.range_f64(0.00045, 0.00195)
+        }
+        let noise = (rng.unit() + rng.unit() + rng.unit() - 1.5) * 2.0
+        let jump = if rng.below(175) == 0 { rng.range_f64(-0.008, 0.008) } else { 0.0 }
+        let delta = drift + volatility * noise + jump
+        let open = close * (1.0 - delta)
+        let i = (size - 1 - n) * WIDTH
+        rows[i] = end_time - (n + 1).to_f64() * 300.0
+        rows[i + 1] = open
+        rows[i + 2] = std.num.max(open, close) + close * volatility * rng.unit()
+        rows[i + 3] = std.num.min(open, close) - close * volatility * rng.unit()
+        rows[i + 4] = close
+        let activity = 0.1 + rng.unit() * 0.3 + delta.abs() * 340.0 + delta * delta * 180000.0
+        rows[i + 5] = activity * 1250000.0 / close
+        close = open
+    }
+}

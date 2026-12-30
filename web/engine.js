@@ -1,0 +1,58 @@
+// The Blood exports take Float64 slices as (byte address, element count).
+// Use one non-overlapping scratch arena. Copy results before the next call.
+export async function createEngine(bytes) {
+  const { instance } = await WebAssembly.instantiate(bytes);
+  const api = instance.exports;
+  api.__wasm_call_ctors?.();
+  let base = 0, capacity = 0;
+
+  function run(inputs, length, execute) {
+    const total = inputs.reduce((n, a) => n + a.length, length);
+    if (total > capacity) {
+      if (base) api.blood_free(base, capacity * 8);
+      capacity = 0;
+      base = api.blood_alloc(total * 8, 16) >>> 0;
+      if (!base) throw new Error('Not enough memory for this dataset.');
+      capacity = total;
+    }
+    let pos = base;
+    const args = [];
+    for (const data of inputs) {
+      new Float64Array(api.memory.buffer, pos, data.length).set(data);
+      args.push(pos, data.length);
+      pos += data.byteLength;
+    }
+    const count = execute(...args, pos, length);
+    if (!count || count > length) throw new Error('Invalid chart input.');
+    return new Float64Array(api.memory.buffer, pos, count).slice();
+  }
+
+  return {
+    demo({ seed, price }, bars = 730 * 288) {
+      return run([], bars * 6, (p, n) => {
+        api.bc_demo(p, n, seed, price, Date.UTC(2026, 9, 1) / 1000);
+        return n;
+      });
+    },
+    candles(rows, minutes) {
+      return run([rows], rows.length, (...args) => {
+        const n = api.bc_candles(...args, minutes * 60);
+        if (n < 0) throw new Error('Invalid price, volume or time order at data row ' + (-n) + '.');
+        return n * 6;
+      });
+    },
+    studies(rows, periods) {
+      const { ema, sma, rsi, bands, vwap } = periods;
+      return run([rows], rows.length, (...args) =>
+        api.bc_studies(...args, ema, sma, rsi, bands, Number(vwap)) && rows.length);
+    },
+    summary(rows) {
+      return run([rows], 6, (...args) => api.bc_summary(...args) && 6);
+    },
+    frame(rows, lines, width, ticks) {
+      const length = 4 + Math.min(rows.length / 6, width) * 12;
+      return run([rows, lines], length, (...args) =>
+        api.bc_frame(...args, width, ticks) && length);
+    }
+  };
+}

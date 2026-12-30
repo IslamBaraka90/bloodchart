@@ -1,0 +1,40 @@
+namespace bloodchart
+
+test "one-pixel candle keeps a high, a low, and combined volume" {
+    let rows: Vec<f64> = [
+        300.0, 4.0, 9.0, 3.0, 5.0, 10.0,
+        600.0, 5.0, 12.0, 5.0, 6.0, 15.0,
+        900.0, 6.0, 8.0, 2.0, 3.0, 20.0
+    ]
+    let lines: Vec<f64> = Vec.filled(18, std.f64.NAN)
+    let out: Vec<f64> = Vec.filled(16, 0.0)
+    assert frame(rows, lines, mut out, 1, 6) == 1
+    assert out[0] < 2.0 && out[1] > 12.0
+    assert out[3] == 45.0
+    assert out[4] == 0.5
+    assert out[6] < out[5] && out[5] < out[8] && out[8] < out[7]
+    assert out[9] == 1.0
+    assert out[10].is_nan()
+}
+
+test "zero volume and flat price still have a finite scale" {
+    let rows: Vec<f64> = [300.0, 2.0, 2.0, 2.0, 2.0, 0.0]
+    let lines: Vec<f64> = Vec.filled(6, std.f64.NAN)
+    let out: Vec<f64> = Vec.filled(16, 0.0)
+    assert frame(rows, lines, mut out, 500, 5) == 1
+    assert out[2].is_finite() && out[2] > 0.0
+    assert (out[5] - 0.5).abs() < 1.0e-10
+    assert out[9] == 0.0
+}
+
+test "quote summary uses only the supplied bars" {
+    let rows: Vec<f64> = [
+        0.0, 10.0, 15.0, 9.0, 12.0, 2.0,
+        1.0, 12.0, 13.0, 8.0, 11.0, 4.0
+    ]
+    let result: Vec<f64> = Vec.filled(6, 0.0)
+    assert summary(rows, mut result)
+    assert result[0] == 10.0 && result[1] == 15.0 && result[2] == 8.0
+    assert result[3] == 11.0 && result[4] == 6.0
+    assert (result[5] - 10.0).abs() < 1.0e-10
+}

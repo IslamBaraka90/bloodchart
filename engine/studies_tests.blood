@@ -1,0 +1,70 @@
+namespace bloodchart
+
+priv fn prices(values: [f64]) -> Vec<f64> {
+    let rows: Vec<f64> = []
+    for i in 0..values.len() {
+        rows.push(i.to_f64() * 3600.0)
+        for k in 0..4 { rows.push(values[i]) }
+        rows.push(1.0)
+    }
+    rows
+}
+
+test "simple and exponential means share a seed, then diverge" {
+    let rows = prices([1.0, 2.0, 3.0, 9.0])
+    let out: Vec<f64> = Vec.filled(24, 0.0)
+    assert studies(rows, mut out, 3, 3, 0, 0, 0)
+    assert out[0].is_nan()
+    assert out[7].is_nan()
+    assert out[12] == 2.0
+    assert out[13] == 2.0
+    assert out[18] == 5.5
+    assert (out[19] - 14.0 / 3.0).abs() < 1.0e-10
+}
+
+test "Wilder RSI is neutral for flat data and saturates for one-way data" {
+    let out: Vec<f64> = Vec.filled(24, 0.0)
+    assert studies(prices([1.0, 1.0, 1.0]), mut out, 0, 0, 2, 0, 0)
+    assert out[8].is_nan()
+    assert out[14] == 50.0
+    assert studies(prices([1.0, 2.0, 3.0, 2.0]), mut out, 0, 0, 2, 0, 0)
+    assert out[14] == 100.0
+    assert out[20] == 50.0
+    assert studies(prices([3.0, 2.0, 1.0]), mut out, 0, 0, 2, 0, 0)
+    assert out[14] == 0.0
+}
+
+test "two sigma bands use the population deviation in the rolling window" {
+    let rows = prices([8.0, 10.0, 14.0])
+    let out: Vec<f64> = Vec.filled(18, 0.0)
+    assert studies(rows, mut out, 0, 0, 0, 2, 0)
+    assert out[9] == 7.0
+    assert out[10] == 11.0
+    assert out[15] == 8.0
+    assert out[16] == 16.0
+}
+
+test "VWAP weights by base volume and resets at UTC midnight" {
+    let rows = prices([2.0, 6.0, 9.0, 4.0])
+    rows[11] = 3.0
+    rows[12] = 86400.0
+    rows[17] = 0.0
+    rows[18] = 90000.0
+    let out: Vec<f64> = Vec.filled(24, 0.0)
+    assert studies(rows, mut out, 0, 0, 0, 0, 1)
+    assert out[11] == 5.0
+    assert out[17].is_nan()
+    assert out[23] == 4.0
+}
+
+test "adding a later bar never revises a past indicator" (seed: u64) {
+    let rows: Vec<f64> = Vec.filled(60, 0.0)
+    demo(mut rows, seed.to_u32(), 120.0, 86400.0)
+    let prefix: Vec<f64> = Vec.filled(54, 0.0)
+    let full: Vec<f64> = Vec.filled(60, 0.0)
+    assert studies(rows.slice(0, 54), mut prefix, 4, 3, 3, 5, 1)
+    assert studies(rows, mut full, 4, 3, 3, 5, 1)
+    for i in 0..54 {
+        assert prefix[i] == full[i] || (prefix[i].is_nan() && full[i].is_nan())
+    }
+}

@@ -1,0 +1,114 @@
+namespace bloodchart
+
+/// The price scale includes all visible overlays. Keep RSI on its own scale.
+@derive(Copy)
+priv struct Scale {
+    priv low: f64
+    priv high: f64
+}
+
+priv fn Scale.include(mut scale: Scale, value: f64) {
+    if value.is_finite() {
+        scale.low = scale.low.min(value)
+        scale.high = scale.high.max(value)
+    }
+}
+
+priv fn Scale.project(scale: Scale, value: f64) -> f64 {
+    (scale.high - value) / (scale.high - scale.low)
+}
+
+/// Prefer short, uniformly spaced price labels on a linear axis.
+priv fn tick_size(span: f64, target: u32) -> f64 {
+    let size = span / target.to_f64()
+    let unit = std.f64.pow(10.0, size.log10().floor())
+    let ratio = size / unit
+    if ratio <= 1.0 { return unit }
+    if ratio <= 2.0 { return 2.0 * unit }
+    if ratio <= 2.5 { return 2.5 * unit }
+    if ratio <= 5.0 { return 5.0 * unit }
+    10.0 * unit
+}
+
+/// Frame header: scale min, max, tick interval and peak column volume.
+/// Columns: normalized centre x, O/H/L/C screen y, volume ratio, EMA/SMA y,
+/// raw RSI, lower/upper band y and VWAP y.
+pub const HEADER: u64 = 4
+pub const COLUMN: u64 = 12
+
+/// Reduce dense history to at most one candle per screen pixel. Retain the
+/// full high/low envelope and total volume, even for single-bar spikes.
+@export("bc_frame")
+pub fn frame(rows: [f64], studies_data: [f64], mut out: [f64], pixels: u32, ticks: u32) -> u32 {
+    let size = rows.len() / WIDTH
+    let columns = std.num.min(size, pixels.to_u64())
+    if columns == 0 || ticks == 0 || studies_data.len() / STUDIES != size ||
+        out.len() < HEADER + COLUMN * columns { return 0 }
+    let scale = Scale { low: rows[3], high: rows[2] }
+    let peak: f64 = 0.0
+    for n in 0..columns {
+        let first = n * size / columns
+        let end = (n + 1) * size / columns
+        let offset = HEADER + n * COLUMN
+        let high = rows[first * WIDTH + 2]
+        let low = rows[first * WIDTH + 3]
+        let volume: f64 = 0.0
+        for i in first..end {
+            high = high.max(rows[i * WIDTH + 2])
+            low = low.min(rows[i * WIDTH + 3])
+            volume += rows[i * WIDTH + 5]
+        }
+        scale.include(high)
+        scale.include(low)
+        peak = peak.max(volume)
+        out[offset] = (first + end).to_f64() * 0.5 / size.to_f64()
+        out[offset + 1] = rows[first * WIDTH + 1]
+        out[offset + 2] = high
+        out[offset + 3] = low
+        out[offset + 4] = rows[(end - 1) * WIDTH + 4]
+        out[offset + 5] = volume
+        for k in 0..STUDIES {
+            let value = studies_data[(end - 1) * STUDIES + k]
+            if k != 2 { scale.include(value) }
+            out[offset + 6 + k] = value
+        }
+    }
+    let span = (scale.high - scale.low).max(scale.high * 0.002)
+    let extra = (span - (scale.high - scale.low)) * 0.5
+    scale.high += extra + span * 0.085
+    scale.low -= extra + span * 0.085
+    out[0] = scale.low
+    out[1] = scale.high
+    out[2] = tick_size(scale.high - scale.low, ticks)
+    out[3] = peak
+    for n in 0..columns {
+        let offset = HEADER + n * COLUMN
+        for k in 1..COLUMN {
+            if k == 5 {
+                if peak > 0.0 { out[offset + k] /= peak }
+            } else if k != 8 {
+                out[offset + k] = scale.project(out[offset + k])
+            }
+        }
+    }
+    columns.to_u32()
+}
+
+/// Open, high, low, last, total base volume and percentage change for a
+/// bounded slice. A replay caller can pass a prefix without leaking later bars.
+@export("bc_summary")
+pub fn summary(rows: [f64], mut out: [f64]) -> bool {
+    if rows.len() < WIDTH || rows.len() % WIDTH != 0 || out.len() < 6 { return false }
+    out[0] = rows[1]
+    out[1] = rows[2]
+    out[2] = rows[3]
+    out[3] = rows[rows.len() - 2]
+    out[4] = 0.0
+    for i in 0..rows.len() / WIDTH {
+        out[1] = out[1].max(rows[i * WIDTH + 2])
+        out[2] = out[2].min(rows[i * WIDTH + 3])
+        out[4] += rows[i * WIDTH + 5]
+    }
+    out[5] = (out[3] / out[0] - 1.0) * 100.0
+    true
+}

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101318">
+  <title>BloodChart</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="mark.svg" alt=""><b>BloodChart</b></div>
+    <button id="symbol" title="Find a symbol (/)"></button>
+    <div class="divider"></div>
+    <div id="intervals" role="group" aria-label="Chart interval"></div>
+    <button id="intervalMenu" aria-label="Choose interval"></button>
+    <div class="divider"></div>
+    <button id="type" aria-label="Chart style"></button>
+    <button id="studies" aria-label="Indicators"></button>
+    <button id="replay" aria-label="Bar replay"></button>
+    <div class="space"></div>
+    <button id="source"></button>
+    <div class="divider"></div>
+    <button id="camera" aria-label="Download chart image"></button>
+    <button id="expand" aria-label="Fullscreen"></button>
+    <button id="sidebar" aria-label="Toggle watchlist"></button>
+  </header>
+  <main>
+    <nav aria-label="Drawing tools" id="tools"></nav>
+    <section id="workspace" aria-label="Chart workspace">
+      <div id="stage">
+        <canvas id="plot" aria-label="Interactive price and volume chart" tabindex="0"></canvas>
+        <div id="legend">
+          <div id="ticker"></div>
+          <div id="ohlc"></div>
+        </div>
+        <div id="values"></div>
+        <div id="rsiLabel"></div>
+        <div id="replayBar" hidden></div>
+        <div id="loading" role="status">Loading BloodChart…</div>
+        <div id="hint" hidden></div>
+      </div>
+      <footer>
+        <div id="ranges" role="group" aria-label="Time range"></div>
+        <div class="space"></div>
+        <time id="clock"></time>
+        <button id="fit" title="Restore chart view (Home)">Reset</button>
+      </footer>
+    </section>
+    <aside id="side" aria-label="Markets">
+      <div class="sidehead">
+        <h2>Watchlist</h2><div class="space"></div>
+        <button id="add" aria-label="Edit watchlist"></button>
+        <button id="sideClose" aria-label="Hide watchlist"></button>
+      </div>
+      <div id="columns" class="row"><span>Symbol</span><span></span><span>Last</span><span>Chg %</span></div>
+      <div id="pairs"></div>
+      <section id="detail" aria-label="Symbol details"></section>
+      <a class="credit" href="https://github.com/IslamBaraka90/bloodchart" target="_blank" rel="noopener noreferrer"></a>
+    </aside>
+  </main>
+  <div id="menu" hidden></div>
+  <dialog id="modal"></dialog>
+  <input type="file" id="csv" accept=".csv,text/csv" hidden>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
