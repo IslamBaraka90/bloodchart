@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createEngine } from '../web/engine.js';
+import { catalog, byCode, defaults, validate } from '../web/library.js';
+import { compute, valueAt, visibleFrame } from '../web/plots.js';
 import { parseCSV, coins, demoQuotes, intervals } from '../web/data.js';
 
 const bytes = await readFile(new URL('../web/engine.wasm', import.meta.url));
@@ -12,7 +14,7 @@ test('the browser engine is a freestanding Blood WebAssembly module', () => {
   const module = new WebAssembly.Module(bytes);
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   const names = WebAssembly.Module.exports(module).map(e => e.name);
-  for (const name of ['candles', 'demo', 'frame', 'studies', 'summary']) assert.ok(names.includes('bc_' + name));
+  for (const name of ['candles', 'demo', 'frame', 'studies', 'indicator', 'summary']) assert.ok(names.includes('bc_' + name));
 });
 
 test('CSV validation and interval aggregation share the Blood boundary', () => {
@@ -60,4 +62,110 @@ test('warming an indicator does not fill its past values', () => {
     assert.equal(Number.isFinite(lines[6*i+2]), i >= 14);
     assert.ok(Number.isNaN(lines[6*i+3]) && Number.isNaN(lines[6*i+5]));
   }
+});
+
+test('every catalog entry has its own inputs and yields causal, correctly sized plots', () => {
+  assert.equal(byCode.size,56);
+  assert.equal(catalog.length,56);
+  const rows = engine.demo(coins[0],512);
+  let outputs = 0;
+  for (const def of catalog) {
+    const item = defaults(def.code);
+    assert.equal(validate(item), '', def.name);
+    assert.ok(def.fields.length,def.name);
+    const all = engine.indicator(rows,def,item.params);
+    const early = engine.indicator(rows.subarray(0,317*6),def,item.params);
+    assert.equal(all.length,def.plots.length,def.name);
+    for (const [k,series] of all.entries()) {
+      const label = def.name+' '+def.plots[k].name;
+      assert.equal(series.length,512,label);
+      assert.ok(series.some(Number.isFinite),label);
+      assert.deepEqual(early[k], series.subarray(0,317), label);
+      outputs++;
+    }
+  }
+  assert.equal(outputs,87);
+});
+
+test('all studies accept one candle, short histories and zero-volume flat markets', () => {
+  const flat = Float64Array.from(Array.from({length:128}, (_,i)=>[300*i,10,10,10,10,0]).flat());
+  for (const def of catalog) {
+    const item = defaults(def.code);
+    for (const size of [1,3,128]) {
+      for (const plot of engine.indicator(flat.subarray(0,size*6),def,item.params)) {
+        assert.equal(plot.length,size);
+        assert.ok(plot.every(x=>Number.isFinite(x) || Number.isNaN(x)),def.name);
+      }
+    }
+    const bad = structuredClone(item);
+    bad.plots.forEach(plot=>{ plot.enabled = false; });
+    assert.ok(validate(bad),def.name);
+    for (const field of def.fields) {
+      const changed = structuredClone(item);
+      changed.params[field.key] = field.options ? field.first-1 : field.min-1;
+      assert.ok(validate(changed),def.name+' '+field.label);
+    }
+  }
+});
+
+test('study caching respects independent settings, source and visibility', () => {
+  const rows = engine.demo(coins[2],120);
+  const items = [2,2,2,24,21].map(defaults);
+  items[2].params.source=1;
+  items[3].intervals=[240];
+  items[4].enabled=false;
+  const studies=compute(engine,rows,items,60);
+  assert.equal(studies.cache.size,2);
+  assert.equal(studies.active.length,3);
+  assert.equal(studies.panes.length,0);
+  const [a,b,c] = studies.active.map(s=>s.plots[0].data);
+  assert.equal(a,b);
+  assert.notDeepEqual(a,c);
+  const next=compute(engine,rows,items,240,studies.cache);
+  assert.equal(next.panes.length,1);
+  assert.equal(next.active[0].plots[0].data,a);
+});
+
+test('Ichimoku displacement never reads later observations in replay', () => {
+  const rows = engine.demo(coins[0],200);
+  const studies = compute(engine,rows,[defaults(19)],60);
+  const [,,lead,span,lag]=studies.active[0].plots;
+  assert.equal(valueAt(lead,125,100),lead.data[99]);
+  assert.ok(Number.isNaN(valueAt(span,126,100)));
+  assert.equal(valueAt(lag,73,100),rows[99*6+4]);
+  assert.ok(Number.isNaN(valueAt(lag,74,100)));
+  const view = {rows,engine,start:25,end:100,limit:100,count:75,studies};
+  const before = visibleFrame(view,600,6,26).frame;
+  const prefix = rows.slice(0,600);
+  const trimmed = {...view, rows:prefix, studies:compute(engine,prefix,[defaults(19)],60)};
+  assert.deepEqual(before,visibleFrame(trimmed,600,6,26).frame);
+});
+
+test('zoomed out volume scale uses total trades per pixel', () => {
+  const rows = Float64Array.from(Array.from({length:20},(_,i)=>[300*i,10,10,10,10,3]).flat());
+  const studies = compute(engine,rows,[defaults(46)],5);
+  const view = {rows,engine,start:0,end:20,limit:20,count:20,studies};
+  assert.equal(visibleFrame(view,5,4,0).volMax,12);
+});
+
+
+test('custom averages change the intended series, with independent signal smoothing', () => {
+  const rows = engine.demo(coins[0], 256);
+  const run = (code,options) => engine.indicator(rows,byCode.get(code),{...defaults(code).params,...options});
+  for (const [i,code] of [1,2,4,3,6].entries()) {
+    assert.deepEqual(run(13,{b:i+1})[0],run(code,{n:20})[0]);
+  }
+  const [line,signal,hist] = run(24,{n:7,b:20,c:4,d:2,extra:2});
+  const expected = run(1,{n:7})[0].at(-1)-run(1,{n:20})[0].at(-1);
+  const smoothed = line.slice(-4).reduce((v,x)=>v+x,0)/4;
+  assert.equal(line.at(-1),expected);
+  assert.ok(Math.abs(signal.at(-1)-smoothed)<1e-8);
+  assert.ok(Math.abs(hist.at(-1)-(expected-smoothed))<1e-8);
+  const lastRanges = Array.from({length:14},(_,i)=>{
+    const k=rows.length-6*(i+1);
+    return Math.max(rows[k+2],rows[k-2])-Math.min(rows[k+3],rows[k-2]);
+  });
+  const atr = lastRanges.reduce((v,x)=>v+x,0)/14;
+  assert.ok(Math.abs(run(40,{b:2})[0].at(-1)-atr)<1e-8);
+  assert.ok(Math.abs(run(41,{b:2})[0].at(-1)-100*atr/rows.at(-2))<1e-8);
 });

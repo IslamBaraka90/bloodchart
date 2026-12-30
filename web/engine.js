@@ -46,6 +46,15 @@ export async function createEngine(bytes) {
       return run([rows], rows.length, (...args) =>
         api.bc_studies(...args, ema, sma, rsi, bands, Number(vwap)) && rows.length);
     },
+    indicator(rows, definition, params) {
+      const { code, plots } = definition;
+      const { source = 0, n = 14, b = 1, c = 1, d = 1, factor = 1, extra = 1 } = params;
+      const size = rows.length / 6;
+      const length = size * plots.length;
+      const output = run([rows], length, (...args) =>
+        api.bc_indicator(...args, code, source, n, b, c, d, factor, extra) && length);
+      return plots.map((_, i) => output.subarray(i * size, (i + 1) * size));
+    },
     summary(rows) {
       return run([rows], 6, (...args) => api.bc_summary(...args) && 6);
     },

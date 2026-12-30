@@ -1,0 +1,153 @@
+namespace bloodchart
+
+/// Subtract the old sum to age every retained weight by one.
+priv fn linear_average(x: [f64], n: u64) -> Vec<f64> {
+    let result = blank(x.len())
+    let total: f64 = 0.0
+    let weighted: f64 = 0.0
+    let seen: u64 = 0
+    let divisor = (n * (n + 1)).to_f64() / 2.0
+    for i in 0..x.len() {
+        if !x[i].is_finite() {
+            seen = 0
+            total = 0.0
+            weighted = 0.0
+            continue
+        }
+        if seen >= n {
+            weighted -= total
+            total -= x[i - n]
+        }
+        seen += 1
+        total += x[i]
+        weighted += x[i] * std.num.min(seen, n).to_f64()
+        if seen >= n {
+            // Periodically rebase to limit cancellation on long histories.
+            if i % 2048 == 0 {
+                total = 0.0
+                weighted = 0.0
+                for k in 0..n {
+                    let value = x[i + 1 - n + k]
+                    total += value
+                    weighted += (k + 1).to_f64() * value
+                }
+            }
+            result[i] = weighted / divisor
+        }
+    }
+    result
+}
+
+priv fn kaufman(x: [f64], n: u64, fast: u64, slow: u64) -> Vec<f64> {
+    let result = blank(x.len())
+    if x.len() <= n { return result }
+    let distance = changes(x, 1, false)
+    for i in 1..x.len() { distance[i] = distance[i].abs() }
+    let travel = rolling_sum(distance, n)
+    let hi = 2.0 / (fast.to_f64() + 1.0)
+    let lo = 2.0 / (slow.to_f64() + 1.0)
+    let state = x[n - 1]
+    for i in n..x.len() {
+        let ratio = if travel[i] > 0.0 { (x[i] - x[i - n]).abs() / travel[i] } else { 0.0 }
+        let weight = lo + ratio * (hi - lo)
+        state += weight * weight * (x[i] - state)
+        result[i] = state
+    }
+    result
+}
+
+priv fn arnaud_legoux(x: [f64], n: u64, offset: f64, sigma: f64) -> Vec<f64> {
+    let result = blank(x.len())
+    let weights = blank(n)
+    let center = offset * (n - 1).to_f64()
+    let sum: f64 = 0.0
+    for i in 0..n {
+        let z = (i.to_f64() - center) * sigma / n.to_f64()
+        weights[i] = (-0.5 * z * z).exp()
+        sum += weights[i]
+    }
+    if x.len() < n { return result }
+    for i in n - 1..x.len() {
+        let total: f64 = 0.0
+        for k in 0..n { total += x[i + 1 - n + k] * weights[k] }
+        result[i] = total / sum
+    }
+    result
+}
+
+priv fn volume_mean(rows: [f64], x: [f64], n: u64, anchor: u64) -> Vec<f64> {
+    let result = blank(x.len())
+    let total: f64 = 0.0
+    let volume: f64 = 0.0
+    let last = -1.0
+    let traded: u64 = 0
+    for i in 0..x.len() {
+        let j = i * WIDTH
+        if n > 0 {
+            if rows[j + 5] > 0.0 { traded = i + 1 }
+            if i >= n {
+                let old = rows[(i - n) * WIDTH + 5]
+                total -= x[i - n] * old
+                volume -= old
+            }
+            // Discard roundoff once the last trade leaves the window.
+            if i + 1 >= traded + n {
+                total = 0.0
+                volume = 0.0
+                continue
+            }
+        } else {
+            let stamp = rows[j]
+            let bucket = if anchor == 1 { (stamp / 86400.0).floor() }
+                else if anchor == 2 { ((stamp + 259200.0) / 604800.0).floor() }
+                else { 0.0 }
+            if bucket != last {
+                total = 0.0
+                volume = 0.0
+                last = bucket
+            }
+        }
+        total += x[i] * rows[j + 5]
+        volume += rows[j + 5]
+        if volume > 0.0 && i + 1 >= n { result[i] = total / volume }
+    }
+    result
+}
+
+priv fn moving_average(rows: [f64], x: [f64], p: Inputs) -> Vec<f64> {
+    let n = p.n
+    match p.kind {
+        1 => sma(x, n)
+        2 => ema(x, n)
+        3 => linear_average(x, n)
+        4 => smooth_values(x, n, true)
+        5 => {
+            let half = linear_average(x, n / 2)
+            let full = linear_average(x, n)
+            for i in 0..x.len() { half[i] = 2.0 * half[i] - full[i] }
+            linear_average(half, n.to_f64().sqrt().round().to_u64())
+        }
+        6 => volume_mean(rows, x, n, 0)
+        7 | 8 => {
+            let first = ema(x, n)
+            let second = ema(first, n)
+            if p.kind == 7 {
+                for i in 0..x.len() { first[i] = 2.0 * first[i] - second[i] }
+            } else {
+                let third = ema(second, n)
+                for i in 0..x.len() { first[i] = 3.0 * (first[i] - second[i]) + third[i] }
+            }
+            first
+        }
+        9 => kaufman(x, n, p.b, p.c)
+        10 => arnaud_legoux(x, n, p.factor, p.extra)
+        11 => {
+            // OLS fitted endpoint expressed in terms of the simple and linear means.
+            let simple = sma(x, n)
+            let weighted = linear_average(x, n)
+            for i in 0..x.len() { weighted[i] = 3.0 * weighted[i] - 2.0 * simple[i] }
+            weighted
+        }
+        _ => volume_mean(rows, x, 0, p.b)
+    }
+}

@@ -1,0 +1,108 @@
+namespace bloodchart
+
+@derive(Copy)
+priv struct Inputs {
+    priv kind: u32
+    priv n: u64
+    priv b: u64
+    priv c: u64
+    priv d: u64
+    priv factor: f64
+    priv extra: f64
+}
+
+/// Plot order is part of the Wasm interface. Each plot is a contiguous series.
+priv fn plot_count(kind: u32) -> u64 {
+    match kind {
+        19 => 5
+        13 | 14 | 15 | 16 | 24 | 32 | 33 => 3
+        17 | 20 | 22 | 23 | 34 | 35 | 37 | 38 | 46 | 47 | 50 | 52 | 56 => 2
+        _ => 1
+    }
+}
+
+priv fn calculate(rows: [f64], x: [f64], p: Inputs, mut out: [f64]) {
+    let n = p.n
+    if p.kind <= 12 {
+        write_plot(mut out, 0, moving_average(rows, x, p))
+        return
+    }
+    match p.kind {
+        13 | 14 | 15 | 16 | 43 | 44 => channel(rows, x, p, mut out)
+        17 => supertrend(rows, p, mut out)
+        18 => parabolic(rows, p.factor, p.extra, mut out)
+        19 => ichimoku(rows, p, mut out)
+        20 => chandelier(rows, p, mut out)
+        21 => write_plot(mut out, 0, relative_strength(x, n))
+        22 | 23 | 26 => stochastic(rows, x, p, mut out)
+        24 | 32 => macd(x, p, mut out)
+        25 => commodity(x, n, p.factor, mut out)
+        27 | 28 => write_plot(mut out, 0, changes(x, n, p.kind == 27))
+        29 | 35 => momentum_ratio(x, p, mut out)
+        30 => write_plot(mut out, 0, difference(x, n, p.b, true, false))
+        31 => write_plot(mut out, 0, changes(ema(ema(ema(x, n), n), n), 1, true))
+        33 | 56 => direction(rows, p, mut out)
+        34 => aroon(rows, n, mut out)
+        36 => ultimate(rows, p, mut out)
+        37 => fisher(x, n, mut out)
+        38 => {
+            let base = ema(x, n)
+            for i in 0..x.len() {
+                out[i] = rows[i * WIDTH + 2] - base[i]
+                out[x.len() + i] = rows[i * WIDTH + 3] - base[i]
+            }
+        }
+        39 => detrended(x, n, mut out)
+        40 | 41 => {
+            let tr = ranges(rows)
+            let atr = match p.b {
+                2 => sma(tr, n)
+                3 => ema(tr, n)
+                4 => linear_average(tr, n)
+                _ => smooth_values(tr, n, true)
+            }
+            for i in 0..x.len() {
+                out[i] = if p.kind == 40 { atr[i] } else { atr[i] * 100.0 / rows[i * WIDTH + 4] }
+            }
+        }
+        42 => write_plot(mut out, 0, deviation(x, n))
+        45 => choppiness(rows, n, mut out)
+        48 => money_flow(rows, x, n, mut out)
+        49 | 50 | 51 => chaikin(rows, p, mut out)
+        55 => {
+            let power = blank(x.len())
+            for i in 0..x.len() {
+                let j = i * WIDTH
+                let width = rows[j + 2] - rows[j + 3]
+                power[i] = if width > 0.0 { (rows[j + 4] - rows[j + 1]) / width } else { 0.0 }
+            }
+            write_plot(mut out, 0, sma(power, n))
+        }
+        _ => volume_study(rows, x, p, mut out)
+    }
+}
+
+/// The caller supplies OHLCV rows validated by bc_candles. Refuse invalid
+/// settings before arithmetic or allocating temporary windows.
+@export("bc_indicator")
+pub fn indicator(rows: [f64], mut out: [f64], kind: u32, source: u32,
+    length: u32, second: u32, third: u32, fourth: u32, factor: f64, extra: f64) -> bool {
+    if kind < 1 || kind > 56 || source > 6 || rows.len() < WIDTH || rows.len() % WIDTH != 0 { return false }
+    if out.len() != (rows.len() / WIDTH) * plot_count(kind) { return false }
+    if length == 0 || length > 500 || second == 0 || second > 500 ||
+        third == 0 || third > 500 || fourth == 0 || fourth > 500 { return false }
+    if length == 1 && kind != 55 { return false }
+    if !factor.is_finite() || !extra.is_finite() || factor < 0.0 || factor > 1000.0 ||
+        extra <= 0.0 || extra > 1000.0 { return false }
+    if (kind == 10 && (factor > 1.0 || extra > 30.0)) ||
+        (kind == 18 && (factor == 0.0 || factor > extra)) ||
+        (kind == 25 && factor == 0.0) || (kind == 36 && (length >= second || second >= third)) { return false }
+    let params = Inputs {
+        kind: kind, n: length.to_u64(), b: second.to_u64(), c: third.to_u64(), d: fourth.to_u64()
+        factor: factor, extra: extra
+    }
+    for i in 0..out.len() { out[i] = std.f64.NAN }
+    let x = source_values(rows, source)
+    calculate(rows, x, params, mut out)
+    true
+}

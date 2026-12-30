@@ -33,8 +33,16 @@ blood('build', '--target', 'wasm32-unknown-unknown', '--emit', 'cdylib', '-o', '
 // Bundle the static site as one portable HTML file. No server, CDN or package install.
 const read = file => readFileSync('web/' + file, 'utf8');
 const data = (file, mime) => 'data:' + mime + ';base64,' + readFileSync('web/' + file).toString('base64');
-const app = read('app.js').replace(/from '\.\/([\w-]+\.js)'/g, (_, file) =>
-  "from '" + data(file, 'text/javascript') + "'");
+// Resolve the local ES module tree for file:// use. Identical imports share a URL.
+const modules = new Map();
+function bundle(file) {
+  if (modules.has(file)) return modules.get(file);
+  const source = read(file).replace(/from '\.\/([\w-]+\.js)'/g, (_, child) =>
+    "from 'data:text/javascript;base64," + Buffer.from(bundle(child)).toString('base64') + "'");
+  modules.set(file, source);
+  return source;
+}
+const app = bundle('app.js');
 const html = read('index.html')
   .replaceAll('mark.svg', data('mark.svg', 'image/svg+xml'))
   .replace('<link rel="stylesheet" href="style.css">', () => '<style>' + read('style.css') + '</style>')

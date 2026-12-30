@@ -1,5 +1,5 @@
+import { compute, visibleFrame, paintStudies, formatValue } from './plots.js';
 const bg = '#0e1117', grid = '#202630', muted = '#94a0b3', up = '#19b997', down = '#fa5366';
-export const colors = { ema: '#f5ab46', sma: '#659cff', rsi: '#b28afa', bands: '#74ced5', vwap: '#eb83ce' };
 export const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 export const money = (n, digits) => Number.isFinite(n)
   ? n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '—';
@@ -25,27 +25,27 @@ export class Chart {
     this.hidden = this.snap = false;
     this.marks = [];
     this.redo = [];
-    new ResizeObserver(() => this.paint()).observe(canvas);
+    this.stage = canvas.parentElement;
+    new ResizeObserver(() => this.paint()).observe(this.stage);
     this.bind();
   }
 
-  load(rows, coin, periods, marks, preserve = false) {
+  load(rows, coin, items, marks, preserve = false, interval = 0) {
     const old = this.total;
     const behind = old - this.end;
     this.coin = coin;
     this.rows = rows;
     this.total = this.limit = rows.length / 6;
-    this.periods = periods;
-    this.lines = this.engine.studies(rows, periods);
+    this.interval = interval;
+    this.studies = compute(this.engine, rows, items, interval);
     this.marks = marks;
     this.redo = [];
     this.cursor = this.anchor = this.drag = null;
     if (preserve && old) this.window(this.count, this.limit - behind);
     else this.reset();
   }
-  study(periods) {
-    this.periods = periods;
-    this.lines = this.engine.studies(this.rows, periods);
+  study(items) {
+    this.studies = compute(this.engine, this.rows, items, this.interval, this.studies.cache);
     this.paint();
   }
   reset() {
@@ -89,13 +89,16 @@ export class Chart {
     c.fill();
     c.fillStyle = ink;
     c.textAlign = 'center';
-    c.fillText(text, x + width / 2, y + .5);
+    c.fillText(text, x + width / 2, y + .5, width-6);
   }
 
   render() {
-    const { canvas, ctx: c, rows, lines, start, end, count, coin, periods } = this;
+    const { canvas, ctx: c, rows, studies, start, end, count, coin } = this;
     const dpr = Math.min(devicePixelRatio || 1, 3);
-    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const paneCount = studies.panes.length;
+    const height = Math.max(this.stage.clientHeight, 300 + 128*paneCount);
+    canvas.style.height = height + 'px';
+    const width = canvas.clientWidth;
     if (width < 130 || height < 80) return;
     if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
       canvas.width = Math.round(width * dpr);
@@ -111,27 +114,29 @@ export class Chart {
     const axis = Math.ceil(Math.max(mobile ? 65 : 80, c.measureText(money(rows[end * 6 - 2], coin.digits)).width + 15));
     const w = width - axis;
     const bottom = height - 29;
-    const rsiH = periods.rsi && height > 295 ? Math.round(bottom * .2) : 0;
-    const divider = bottom - rsiH;
-    const volume = periods.volume ? Math.round(divider * .175) : 0;
-    const top = Math.min(divider * .25, mobile ? 103 : 72);
+    const paneHeight = paneCount ? Math.max(128, Math.min(190, Math.floor(bottom * Math.min(.2, .55 / paneCount)))) : 0;
+    const divider = bottom - paneHeight*paneCount;
+    const volume = studies.volumes.length ? Math.round(divider * .175) : 0;
+    const labels = this.collapsed ? 0 : studies.overlays.length + studies.volumes.length;
+    const top = Math.min(divider * .34, (mobile ? 54 : 36) + Math.min(labels,5)*22);
     const priceH = divider - top - volume - 6;
-    const plotW = Math.floor(w * (end === this.limit ? .958 : 1));
+    const shift = Math.max(0, ...studies.overlays.map(s=>s.def.code===19 ? s.item.params.d : 0));
+    const plotW = Math.max(1, Math.floor(w * (end === this.limit ? Math.min(.958, Math.max(.60,count/(count+shift+1))) : 1)));
+    const future = shift ? Math.min(shift,Math.floor((w-plotW)*count/plotW)) : 0;
     const ticks = Math.max(2, Math.floor(priceH / (mobile ? 42 : 48)));
     const a = start * 6, b = end * 6;
-    const key = [start, end, plotW, ticks].join('/');
-    if (this.key !== key || this.prevLines !== lines) {
-      this.frame = this.engine.frame(rows.subarray(a, b), lines.subarray(a, b), plotW, ticks);
+    const key = [start, end, this.limit, plotW, ticks, future].join('/');
+    if (this.key !== key || this.previous !== studies) {
+      this.projection = visibleFrame(this, plotW, ticks, future);
       this.key = key;
-      this.prevLines = lines;
+      this.previous = studies;
     }
-    const f = this.frame;
+    const f = this.projection.frame;
     const [low, high, step] = f;
     const x = i => (i - start + .5) * plotW / count;
     const py = value => top + priceH * value;
     const y = price => py((high - price) / (high - low));
     const priceAt = pos => high - (high - low) * (pos - top) / priceH;
-    const ry = value => divider + rsiH * (1 - value / 100);
     const index = pos => clamp(start + Math.floor(pos / plotW * count), start, end - 1);
     this.view = { w, plotW, priceAt, x, y, index, bottom, divider };
     const p = this.cursor;
@@ -141,7 +146,7 @@ export class Chart {
 
     c.fillStyle = muted;
     c.textAlign = 'left';
-    const last = rows[b - 2], rsi = lines[b - 4];
+    const last = rows[b - 2];
     const digits = Math.min(14, Math.max(coin.digits, Math.ceil(-Math.log10(step)) + (step < 1 ? 1 : 0)));
     for (let i = Math.ceil(priceAt(divider - 14) / step); i <= Math.floor(priceAt(12) / step); i++) {
       const value = i * step, pos = crisp(y(value));
@@ -170,29 +175,12 @@ export class Chart {
     this.stroke(w + .5, 0, w + .5, bottom, '#292f39');
     this.stroke(0, bottom + .5, width, bottom + .5, '#292f39');
 
-    if (rsiH) {
-      c.fillStyle = '#a576ff0f';
-      c.fillRect(0, ry(70), w, rsiH * .4);
-      this.stroke(0, divider + .5, width, divider + .5, '#343a46');
-      for (const n of [30, 50, 70]) {
-        this.stroke(0, crisp(ry(n)), w, crisp(ry(n)), n === 50 ? '#303144' : '#4f4764', 1, [4, 5]);
-        c.fillStyle = muted;
-        c.textAlign = 'left';
-        if (!Number.isFinite(rsi) || Math.abs(ry(rsi) - ry(n)) > 17) c.fillText(n.toFixed(2), w + 9, ry(n));
-      }
-    }
-
     const spacing = plotW / ((f.length - 4) / 12);
     const body = Math.max(1, Math.floor(spacing * .76));
     for (let i = 4; i < f.length; i += 12) {
       const pos = crisp(f[i] * plotW);
       const color = f[i + 4] <= f[i + 1] ? up : down;
       const left = Math.round(pos - body / 2);
-      if (volume) {
-        const h = f[i + 5] * volume;
-        c.fillStyle = color + '76';
-        c.fillRect(left, divider - 3 - h, body, h);
-      }
       if (this.style === 'candles') {
         this.stroke(pos, py(f[i + 2]), pos, py(f[i + 3]), color);
         const o = py(f[i + 1]), close = py(f[i + 4]);
@@ -224,18 +212,13 @@ export class Chart {
       }
     };
     if (this.style !== 'candles') path(4, '#6b9fff', py, 2, this.style === 'area');
-    if (periods.bands) { path(9, colors.bands); path(10, colors.bands); }
-    if (periods.vwap) path(11, colors.vwap);
-    if (periods.sma) path(7, colors.sma);
-    if (periods.ema) path(6, colors.ema);
-    if (rsiH) path(8, colors.rsi, ry);
+    const panes = paintStudies(this, {axis, volume, paneHeight, hover, cursor:p});
 
     if (end === this.limit) {
       const color = last >= rows[b - 5] ? up : down;
       this.stroke(0, crisp(y(last)), w, crisp(y(last)), color, 1, [3, 4]);
       this.tag(money(last, coin.digits), w, y(last), axis, color, '#071415');
     }
-    if (rsiH && Number.isFinite(rsi)) this.tag(rsi.toFixed(2), w, ry(rsi), axis, '#9265d2');
     c.save();
     c.beginPath();
     c.rect(0, 0, w, divider);
@@ -248,11 +231,12 @@ export class Chart {
       const pos = crisp(x(selected));
       this.stroke(pos, 0, pos, bottom, '#9199aa', 1, [4, 4]);
       this.stroke(0, crisp(p.y), w, crisp(p.y), '#9199aa', 1, [4, 4]);
-      const label = p.y > divider ? ((bottom - p.y) * 100 / rsiH).toFixed(2) : money(priceAt(p.y), coin.digits);
+      const pane = panes.findLast(pane => p.y >= pane.top);
+      const label = pane ? formatValue(pane.invert(p.y)) : money(priceAt(p.y), coin.digits);
       this.tag(label, w, p.y, axis, '#414a5a');
       this.tag(dateLabel(rows[selected * 6], true), cursorLeft, bottom + 14, 132, '#414a5a');
     }
-    this.events.legend(selected, rsiH ? divider : 0);
+    this.events.legend(selected, panes);
   }
 
   point(p) {
@@ -315,7 +299,7 @@ export class Chart {
     const el = this.canvas;
     const position = e => ({ x: e.offsetX, y: e.offsetY });
     el.addEventListener('wheel', e => {
-      if (!this.view) return;
+      if (!this.view || (this.stage.scrollHeight>this.stage.clientHeight && !e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
       this.zoom(e.deltaY > 0 ? 1.15 : .86, clamp(e.offsetX / this.view.plotW, 0, 1));
     }, { passive: false });

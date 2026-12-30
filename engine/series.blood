@@ -1,0 +1,154 @@
+namespace bloodchart
+
+/// A missing observation breaks the window. Undefined history is never zero-filled.
+priv fn blank(size: u64) -> Vec<f64> {
+    Vec.filled(size, std.f64.NAN)
+}
+
+priv fn write_plot(mut out: [f64], column: u64, series: [f64]) {
+    let start = column * series.len()
+    for i in 0..series.len() { out[start + i] = series[i] }
+}
+
+priv fn source_values(rows: [f64], source: u32) -> Vec<f64> {
+    let values = blank(rows.len() / WIDTH)
+    for i in 0..values.len() {
+        let j = i * WIDTH
+        let open = rows[j + 1]
+        let h = rows[j + 2]
+        let l = rows[j + 3]
+        let close = rows[j + 4]
+        values[i] = match source {
+            1 => open
+            2 => h
+            3 => l
+            4 => (h + l) / 2.0
+            5 => (h + l + close) / 3.0
+            6 => (open + h + l + close) / 4.0
+            7 => rows[j + 5]
+            _ => close
+        }
+    }
+    values
+}
+
+priv fn rolling_sum(x: [f64], n: u64) -> Vec<f64> {
+    let sums = blank(x.len())
+    let valid_count: u64 = 0
+    let nonzero: u64 = 0
+    let total: f64 = 0.0
+    for i in 0..x.len() {
+        if !x[i].is_finite() {
+            total = 0.0
+            valid_count = 0
+            continue
+        }
+        if valid_count >= n { total -= x[i - n] }
+        total += x[i]
+        if x[i] != 0.0 { nonzero = i + 1 }
+        if i + 1 >= nonzero + n { total = 0.0 }
+        valid_count += 1
+        if valid_count >= n { sums[i] = total }
+    }
+    sums
+}
+
+priv fn sma(x: [f64], n: u64) -> Vec<f64> {
+    let result = rolling_sum(x, n)
+    for i in 0..result.len() { result[i] /= n.to_f64() }
+    result
+}
+
+/// Both exponential averages use a full arithmetic mean as their seed.
+priv fn smooth_values(x: [f64], n: u64, wilder: bool) -> Vec<f64> {
+    let weight = if wilder { 1.0 / n.to_f64() } else { 2.0 / (n.to_f64() + 1.0) }
+    let avg = Average { value: 0.0, length: n }
+    let result = blank(x.len())
+    let seen: u64 = 0
+    for i in 0..x.len() {
+        if !x[i].is_finite() {
+            seen = 0
+            avg.value = 0.0
+            continue
+        }
+        seen += 1
+        result[i] = Average.smooth(mut avg, x[i], seen, weight)
+    }
+    result
+}
+
+priv fn ema(x: [f64], n: u64) -> Vec<f64> {
+    smooth_values(x, n, false)
+}
+
+priv fn changes(x: [f64], n: u64, relative: bool) -> Vec<f64> {
+    let result = blank(x.len())
+    if n >= x.len() { return result }
+    for i in n..x.len() {
+        if !relative { result[i] = x[i] - x[i - n] }
+        else if x[i - n] != 0.0 { result[i] = 100.0 * (x[i] / x[i - n] - 1.0) }
+    }
+    result
+}
+
+priv fn ranges(rows: [f64]) -> Vec<f64> {
+    let result = blank(rows.len() / WIDTH)
+    for i in 0..result.len() {
+        let j = i * WIDTH
+        let prev = if i > 0 { rows[j - 2] } else { rows[j + 1] }
+        result[i] = rows[j + 2].max(prev) - rows[j + 3].min(prev)
+    }
+    result
+}
+
+/// Most recent ties win. A monotonic deque keeps long windows linear.
+priv fn extreme(x: [f64], n: u64, highest: bool, age: bool) -> Vec<f64> {
+    let result = blank(x.len())
+    let indices: Vec<u64> = Vec.filled(n, 0)
+    let first: u64 = 0
+    let end: u64 = 0
+    let seen: u64 = 0
+    for i in 0..x.len() {
+        if !x[i].is_finite() {
+            seen = 0
+            first = end
+            continue
+        }
+        seen += 1
+        if first < end && indices[first % n] + n <= i { first += 1 }
+        while end > first {
+            let prev = x[indices[(end - 1) % n]]
+            if (highest && prev > x[i]) || (!highest && prev < x[i]) { break }
+            end -= 1
+        }
+        indices[end % n] = i
+        end += 1
+        if seen >= n {
+            let idx = indices[first % n]
+            result[i] = if age { (i - idx).to_f64() } else { x[idx] }
+        }
+    }
+    result
+}
+
+priv fn deviation(x: [f64], n: u64) -> Vec<f64> {
+    let result = blank(x.len())
+    let window = Window { mean: 0.0, squared: 0.0, length: n }
+    for i in 0..x.len() {
+        Window.add(mut window, x[i], if i >= n { x[i - n] } else { 0.0 }, i)
+        if i + 1 >= n { result[i] = (window.squared.max(0.0) / n.to_f64()).sqrt() }
+    }
+    result
+}
+
+priv fn relative_strength(x: [f64], n: u64) -> Vec<f64> {
+    let state = Momentum {
+        gains: Average { length: n, value: 0.0 }
+        losses: Average { length: n, value: 0.0 }
+    }
+    let result = blank(x.len())
+    if x.len() > 1 {
+        for i in 1..x.len() { result[i] = Momentum.next(mut state, x[i] - x[i - 1], i) }
+    }
+    result
+}

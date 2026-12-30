@@ -42,9 +42,16 @@ pub const COLUMN: u64 = 12
 pub fn frame(rows: [f64], studies_data: [f64], mut out: [f64], pixels: u32, ticks: u32) -> u32 {
     let size = rows.len() / WIDTH
     let columns = std.num.min(size, pixels.to_u64())
-    if columns == 0 || ticks == 0 || studies_data.len() / STUDIES != size ||
+    // The dynamic library passes the visible price bounds of all overlays.
+    // The original six-column batch remains available to 0.1 clients.
+    let bounds = studies_data.len() == 2
+    if columns == 0 || ticks == 0 || (!bounds && studies_data.len() != size * STUDIES) ||
         out.len() < HEADER + COLUMN * columns { return 0 }
     let scale = Scale { low: rows[3], high: rows[2] }
+    if bounds {
+        scale.include(studies_data[0])
+        scale.include(studies_data[1])
+    }
     let peak: f64 = 0.0
     for n in 0..columns {
         let first = n * size / columns
@@ -68,7 +75,7 @@ pub fn frame(rows: [f64], studies_data: [f64], mut out: [f64], pixels: u32, tick
         out[offset + 4] = rows[(end - 1) * WIDTH + 4]
         out[offset + 5] = volume
         for k in 0..STUDIES {
-            let value = studies_data[(end - 1) * STUDIES + k]
+            let value = if bounds { std.f64.NAN } else { studies_data[(end - 1) * STUDIES + k] }
             if k != 2 { scale.include(value) }
             out[offset + 6 + k] = value
         }

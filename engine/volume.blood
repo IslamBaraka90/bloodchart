@@ -1,0 +1,79 @@
+namespace bloodchart
+
+priv fn money_flow(rows: [f64], x: [f64], n: u64, mut out: [f64]) {
+    let positive = blank(x.len())
+    let negative = blank(x.len())
+    for i in 1..x.len() {
+        let value = rows[i * WIDTH + 5] * x[i]
+        positive[i] = if x[i] > x[i - 1] { value } else { 0.0 }
+        negative[i] = if x[i] < x[i - 1] { value } else { 0.0 }
+    }
+    let inflow = rolling_sum(positive, n)
+    let outflow = rolling_sum(negative, n)
+    for i in 0..x.len() {
+        let sum = inflow[i] + outflow[i]
+        if sum > 0.0 { out[i] = 100.0 * inflow[i] / sum }
+    }
+}
+
+priv fn chaikin(rows: [f64], p: Inputs, mut out: [f64]) {
+    let flow = blank(rows.len() / WIDTH)
+    let cumulative: f64 = 0.0
+    for i in 0..flow.len() {
+        let j = i * WIDTH
+        let range = rows[j + 2] - rows[j + 3]
+        let value = if range == 0.0 { 0.0 } else {
+            (2.0 * rows[j + 4] - rows[j + 2] - rows[j + 3]) * rows[j + 5] / range
+        }
+        cumulative += value
+        flow[i] = if p.kind == 49 { value } else { cumulative }
+    }
+    if p.kind == 49 {
+        let total = rolling_sum(source_values(rows, 7), p.n)
+        let balance = rolling_sum(flow, p.n)
+        for i in 0..flow.len() {
+            if total[i] > 0.0 { out[i] = balance[i] / total[i] }
+        }
+    } else if p.kind == 51 {
+        write_plot(mut out, 0, difference(flow, p.n, p.b, false, false))
+    } else {
+        write_plot(mut out, 0, flow)
+        write_plot(mut out, 1, sma(flow, p.n))
+    }
+}
+
+priv fn volume_study(rows: [f64], x: [f64], p: Inputs, mut out: [f64]) {
+    let volume = source_values(rows, 7)
+    if p.kind == 53 {
+        write_plot(mut out, 0, difference(volume, p.n, p.b, p.c == 2, true))
+        return
+    }
+    if p.kind == 46 {
+        write_plot(mut out, 0, volume)
+        write_plot(mut out, 1, sma(volume, p.n))
+        return
+    }
+    let series = blank(x.len())
+    let cumulative: f64 = 0.0
+    if p.kind != 54 { series[0] = 0.0 }
+    for i in 1..x.len() {
+        let delta = x[i] - x[i - 1]
+        if p.kind == 54 {
+            series[i] = delta * volume[i]
+        } else {
+            if p.kind == 47 {
+                if delta > 0.0 { cumulative += volume[i] }
+                if delta < 0.0 { cumulative -= volume[i] }
+            } else {
+                cumulative += volume[i] * (delta / x[i - 1])
+            }
+            series[i] = cumulative
+        }
+    }
+    if p.kind == 54 {
+        write_plot(mut out, 0, ema(series, p.n))
+    } else {
+        write_plot(mut out, 0, series)
+        write_plot(mut out, 1, sma(series, p.n))
+    }
+}

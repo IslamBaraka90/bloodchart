@@ -1,0 +1,169 @@
+namespace bloodchart
+
+priv fn middle(high: [f64], low: [f64], n: u64) -> Vec<f64> {
+    let top = extreme(high, n, true, false)
+    let bottom = extreme(low, n, false, false)
+    for i in 0..high.len() { top[i] = (top[i] + bottom[i]) / 2.0 }
+    top
+}
+
+priv fn channel(rows: [f64], x: [f64], p: Inputs, mut out: [f64]) {
+    let size = x.len()
+    if p.kind == 15 {
+        let upper = extreme(source_values(rows, 2), p.n, true, false)
+        let lower = extreme(source_values(rows, 3), p.n, false, false)
+        for i in 0..size {
+            out[i] = (upper[i] + lower[i]) / 2.0
+            out[size + i] = upper[i]
+            out[2 * size + i] = lower[i]
+        }
+        return
+    }
+    let method = if p.kind == 14 { 2 } else { p.b }
+    let basis = match method {
+        2 => ema(x, p.n)
+        3 => smooth_values(x, p.n, true)
+        4 => linear_average(x, p.n)
+        5 => volume_mean(rows, x, p.n, 0)
+        _ => sma(x, p.n)
+    }
+    let spread = if p.kind == 14 { smooth_values(ranges(rows), p.b, true) }
+        else if p.kind == 16 { basis.clone() }
+        else { deviation(x, p.n) }
+    let scale = if p.kind == 16 { p.factor / 100.0 } else { p.factor }
+    for i in 0..size {
+        let distance = spread[i] * scale
+        if p.kind == 43 {
+            if basis[i] != 0.0 { out[i] = 200.0 * distance / basis[i] }
+        } else if p.kind == 44 {
+            if distance > 0.0 { out[i] = 0.5 + (x[i] - basis[i]) / (2.0 * distance) }
+        } else {
+            out[i] = basis[i]
+            out[size + i] = basis[i] + distance
+            out[2 * size + i] = basis[i] - distance
+        }
+    }
+}
+
+/// Separate plots prevent a spurious vertical line when the direction changes.
+priv fn supertrend(rows: [f64], p: Inputs, mut out: [f64]) {
+    let atr = smooth_values(ranges(rows), p.n, true)
+    let size = atr.len()
+    let lower: f64 = 0.0
+    let upper: f64 = 0.0
+    let rising = false
+    for i in 0..size {
+        if i + 1 < p.n { continue }
+        let j = i * WIDTH
+        let mid = (rows[j + 2] + rows[j + 3]) / 2.0
+        let next_low = mid - p.factor * atr[i]
+        let next_high = mid + p.factor * atr[i]
+        if i + 1 == p.n {
+            lower = next_low
+            upper = next_high
+        } else {
+            if next_low > lower || rows[j - 2] < lower { lower = next_low }
+            if next_high < upper || rows[j - 2] > upper { upper = next_high }
+            rising = if rising { rows[j + 4] >= lower } else { rows[j + 4] > upper }
+        }
+        if rising { out[i] = lower } else { out[size + i] = upper }
+    }
+}
+
+priv fn parabolic(rows: [f64], step: f64, maximum: f64, mut out: [f64]) {
+    let size = rows.len() / WIDTH
+    if size < 2 { return }
+    let up = rows[8] - rows[2]
+    let down = rows[3] - rows[9]
+    let rising = !(down > 0.0 && down > up)
+    let sar = if rising { rows[3] } else { rows[2] }
+    let peak = if rising { rows[8] } else { rows[9] }
+    let acceleration = step
+    for i in 1..size {
+        let j = i * WIDTH
+        let prev = if i > 1 { j - WIDTH } else { j }
+        let cap = rows[prev + 2].max(rows[j + 2])
+        let floor = rows[prev + 3].min(rows[j + 3])
+        if rising && rows[j + 3] <= sar {
+            rising = false
+            sar = peak.max(cap)
+            peak = rows[j + 3]
+            acceleration = step
+        } else if !rising && rows[j + 2] >= sar {
+            rising = true
+            sar = peak.min(floor)
+            peak = rows[j + 2]
+            acceleration = step
+        } else if (rising && rows[j + 2] > peak) || (!rising && rows[j + 3] < peak) {
+            peak = if rising { rows[j + 2] } else { rows[j + 3] }
+            acceleration = (acceleration + step).min(maximum)
+        }
+        out[i] = sar
+        sar += acceleration * (peak - sar)
+        sar = if rising { sar.min(floor) } else { sar.max(cap) }
+    }
+}
+
+/// All five series remain at their calculation times. Displacement is applied
+/// only when rendering, with the replay boundary checked before each lookup.
+priv fn ichimoku(rows: [f64], p: Inputs, mut out: [f64]) {
+    let high = source_values(rows, 2)
+    let low = source_values(rows, 3)
+    let fast = middle(high, low, p.n)
+    let base = middle(high, low, p.b)
+    let span = middle(high, low, p.c)
+    let size = high.len()
+    for i in 0..size {
+        out[i] = fast[i]
+        out[size + i] = base[i]
+        out[2 * size + i] = (fast[i] + base[i]) / 2.0
+        out[3 * size + i] = span[i]
+        out[4 * size + i] = rows[i * WIDTH + 4]
+    }
+}
+
+priv fn chandelier(rows: [f64], p: Inputs, mut out: [f64]) {
+    let high = extreme(source_values(rows, 2), p.n, true, false)
+    let low = extreme(source_values(rows, 3), p.n, false, false)
+    let atr = smooth_values(ranges(rows), p.b, true)
+    for i in 0..atr.len() {
+        out[i] = high[i] - p.factor * atr[i]
+        out[atr.len() + i] = low[i] + p.factor * atr[i]
+    }
+}
+
+/// First differences start at bar 1. Average the initial n directional moves
+/// before applying Wilder smoothing. ADX begins after a full window of DX.
+priv fn direction(rows: [f64], p: Inputs, mut out: [f64]) {
+    let tr = ranges(rows)
+    let size = tr.len()
+    let plus = blank(size)
+    let minus = blank(size)
+    tr[0] = std.f64.NAN
+    for i in 1..size {
+        let j = i * WIDTH
+        let up = rows[j + 2] - rows[j - 4]
+        let down = rows[j - 3] - rows[j + 3]
+        if p.kind == 56 {
+            plus[i] = (rows[j + 2] - rows[j - 3]).abs()
+            minus[i] = (rows[j + 3] - rows[j - 4]).abs()
+        } else {
+            plus[i] = if up > down { up.max(0.0) } else { 0.0 }
+            minus[i] = if down > up { down.max(0.0) } else { 0.0 }
+        }
+    }
+    let vortex = p.kind == 56
+    let denom = if vortex { rolling_sum(tr, p.n) } else { smooth_values(tr, p.n, true) }
+    let pos = if vortex { rolling_sum(plus, p.n) } else { smooth_values(plus, p.n, true) }
+    let neg = if vortex { rolling_sum(minus, p.n) } else { smooth_values(minus, p.n, true) }
+    let dx = blank(size)
+    let scale = if vortex { 1.0 } else { 100.0 }
+    for i in 0..size {
+        if i < p.n { continue }
+        out[i] = if denom[i] > 0.0 { scale * pos[i] / denom[i] } else { 0.0 }
+        out[size + i] = if denom[i] > 0.0 { scale * neg[i] / denom[i] } else { 0.0 }
+        let both = pos[i] + neg[i]
+        dx[i] = if both > 0.0 { 100.0 * (pos[i] - neg[i]).abs() / both } else { 0.0 }
+    }
+    if !vortex { write_plot(mut out, 2, smooth_values(dx, p.b, true)) }
+}

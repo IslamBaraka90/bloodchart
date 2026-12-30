@@ -1,0 +1,208 @@
+import { byCode, caption } from './library.js';
+
+// The plotted bar and the observation's timestamp can differ for Ichimoku.
+// Bound the input index as well as the display index during replay.
+export function valueAt(plot, index, limit) {
+  const i = index - plot.shift;
+  return i >= 0 && i < limit ? plot.data[i] : NaN;
+}
+
+export function compute(engine, rows, items, interval, previous) {
+  const cache = new Map();
+  const active = [];
+  items.forEach((item, index) => {
+    if (!item.enabled || !item.intervals.includes(interval)) return;
+    const def = byCode.get(item.code);
+    const key = item.code + ':' + JSON.stringify(item.params);
+    const values = cache.get(key) ?? previous?.get(key) ?? engine.indicator(rows, def, item.params);
+    cache.set(key, values);
+    const shift = item.params.d || 0;
+    const plots = def.plots.map((plot,k) => ({
+      ...plot, ...item.plots[k], data:values[k],
+      shift: def.code===19 ? [0,0,shift,shift,-shift][k] : 0
+    }));
+    active.push({ item, def, plots, index, label:caption(item) });
+  });
+  return {
+    cache, active, panes: active.filter(s=>s.def.pane),
+    overlays: active.filter(s=>!s.def.pane && s.def.code!==46),
+    volumes: active.filter(s=>s.def.code===46)
+  };
+}
+
+function visibleBounds(series, start, end, limit, future = 0) {
+  let min = Infinity, max = -Infinity;
+  for (const { plots } of series) {
+    for (const plot of plots) {
+      if (!plot.enabled) continue;
+      const left = Math.max(0,start - plot.shift);
+      const right = Math.min(limit,end + future - plot.shift);
+      for (let i = left; i < right; i++) {
+        const value = plot.data[i];
+        if (value < min) min = value;
+        if (value > max) max = value;
+      }
+      if (plot.shape==='histogram') {
+        min = Math.min(0,min);
+        max = Math.max(0,max);
+      }
+    }
+  }
+  return Float64Array.of(min, max);
+}
+
+function paneScale(study, start, end, limit) {
+  if (study.def.domain) return study.def.domain;
+  let [low, high] = visibleBounds([study],start,end,limit);
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return [0,1];
+  for (const level of study.item.levels) {
+    low = Math.min(level, low);
+    high = Math.max(level, high);
+  }
+  const pad = (high-low)*.09 || Math.abs(high)*.1 || 1;
+  return [low-pad, high+pad];
+}
+
+// A column corresponds to the same source bar as the reduced OHLC frame.
+export function visibleFrame(chart, plotW, ticks, future) {
+  const {rows,start,end,count,limit,studies} = chart;
+  const bounds = visibleBounds(studies.overlays,start,end,limit,future);
+  const frame = chart.engine.frame(rows.subarray(start*6,end*6),bounds,plotW,ticks);
+  const columns = (frame.length-4)/12;
+  const indices = new Int32Array(columns+future);
+  const centers = new Float64Array(columns+future);
+  for (let j=0; j<columns; j++) {
+    indices[j] = start + Math.floor((j+1)*count/columns) - 1;
+    centers[j] = frame[4+j*12]*plotW;
+  }
+  for (let j=0; j<future; j++) {
+    indices[columns+j] = end+j;
+    centers[columns+j] = plotW + (j+.5)*plotW/count;
+  }
+  const scales = studies.panes.map(s=>paneScale(s,start,end,limit));
+  const hasBars = studies.volumes.some(s => s.plots[0].enabled);
+  const volMax = Math.max(hasBars ? frame[3] : 0, visibleBounds(studies.volumes,start,end,limit)[1]);
+  return { frame, centers, indices, columns, scales, volMax };
+}
+
+export function formatValue(value, digits = null) {
+  if (!Number.isFinite(value)) return '—';
+  if (Math.abs(value)>=1e6) return value.toLocaleString('en-US', {notation:'compact', maximumFractionDigits:2});
+  if (digits != null) return value.toLocaleString('en-US', {minimumFractionDigits:digits, maximumFractionDigits:digits});
+  if (value !== 0 && Math.abs(value)<.1) return Number(value.toPrecision(4)).toString();
+  return value.toLocaleString('en-US',{minimumFractionDigits:2, maximumFractionDigits:2});
+}
+
+function drawStudy(chart, study, y, bottom, fillBand = true) {
+  const {ctx, limit, projection: {centers, indices, columns, frame}, view} = chart;
+  const {item,def,plots} = study;
+  const length = def.code===19 ? indices.length : columns;
+  const width = Math.max(1,Math.floor(view.plotW / columns * .76));
+  if (fillBand && def.fill && item.fill) {
+    const [a,b] = def.fill.map(k=>plots[k]);
+    if (a.enabled && b.enabled) {
+      for (let j=1;j<length;j++) {
+        const i = indices[j], prev = indices[j-1];
+        const a0 = valueAt(a,prev,limit), a1 = valueAt(a,i,limit);
+        const b0 = valueAt(b,prev,limit), b1 = valueAt(b,i,limit);
+        if (!Number.isFinite(a0+a1+b0+b1)) continue;
+        ctx.fillStyle = (a1>=b1 ? a.color : b.color) + (def.code===19?'37':'15');
+        ctx.beginPath();
+        ctx.moveTo(centers[j-1],y(a0));
+        ctx.lineTo(centers[j],y(a1));
+        ctx.lineTo(centers[j],y(b1));
+        ctx.lineTo(centers[j-1],y(b0));
+        ctx.fill();
+      }
+    }
+  }
+  // Draw columns first, so signal lines stay visible on top.
+  for (const plot of plots) {
+    if (!plot.enabled || plot.shape!=='histogram') continue;
+    for (let j=0;j<columns;j++) {
+      // At low zoom a column may combine many candles. Match the combined
+      // candle's volume and direction, accounting for inverted screen Y.
+      const i=indices[j], k=4+j*12;
+      const value=def.code===46 ? frame[k+5]*frame[3] : valueAt(plot,i,limit);
+      if (!Number.isFinite(value)) continue;
+      const rising = def.code===46 ? frame[k+4]<=frame[k+1] :
+        def.slope ? value>=valueAt(plot,i-1,limit) : value>=0;
+      ctx.fillStyle = (rising?plot.color:item.negative) + (def.code===46?'82':'bf');
+      const base = bottom ?? y(0);
+      ctx.fillRect(Math.round(centers[j]-width/2),base,width,y(value)-base);
+    }
+  }
+  for (const plot of plots) {
+    if (!plot.enabled || plot.shape==='histogram') continue;
+    ctx.beginPath();
+    let began = false;
+    ctx.fillStyle = ctx.strokeStyle = plot.color;
+    ctx.lineWidth = plot.thickness;
+    for (let j=0;j<length;j++) {
+      const value = valueAt(plot, indices[j], limit);
+      if (!Number.isFinite(value)) { began=false; continue; }
+      const pos = y(value);
+      if (plot.shape==='dots') {
+        ctx.moveTo(centers[j]+plot.thickness,pos);
+        ctx.arc(centers[j],pos,plot.thickness,0,Math.PI*2);
+      } else if (began) ctx.lineTo(centers[j],pos);
+      else { ctx.moveTo(centers[j],pos); began=true; }
+    }
+    if (plot.shape==='dots') ctx.fill();
+    else ctx.stroke();
+  }
+}
+
+export function paintStudies(chart, {axis, volume, paneHeight, hover, cursor}) {
+  const {ctx, view:{w,divider,y}, studies, projection, end, limit} = chart;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0,0,w,divider);
+  ctx.clip();
+  for (const s of studies.overlays) drawStudy(chart,s,y);
+  if (volume) {
+    const bottom = divider-4;
+    const vy = value=>bottom-value*(volume-2)/(projection.volMax||1);
+    for (const s of studies.volumes) drawStudy(chart,s,vy,bottom);
+  }
+  ctx.restore();
+  return studies.panes.map((s,index)=>{
+    const top = divider+index*paneHeight;
+    const [min,max] = projection.scales[index];
+    const h = paneHeight - 33;
+    const base = top + paneHeight - 8;
+    const scale = value => base-(value-min)/(max-min)*h;
+    const invert = point => min+(base-point)/h*(max-min);
+    chart.stroke(0,top+.5,w+axis,top+.5,'#343a46');
+    const primary = s.plots.find(plot=>plot.enabled);
+    const last = valueAt(primary,end-1,limit);
+    const marker = scale(last);
+    const levels = s.item.levels;
+    if (levels.length===2 && levels[0]>=min && levels[1]<=max) {
+      ctx.fillStyle = primary.color+'11';
+      ctx.fillRect(0,scale(levels[1]),w,scale(levels[0])-scale(levels[1]));
+    }
+    const labelY = [];
+    for (const n of [...levels,max,min]) {
+      const pos = Math.round(scale(n))+.5;
+      if (pos < top+19 || pos > base+1) continue;
+      if (levels.includes(n)) chart.stroke(0,pos,w,pos,'#465064',1,[4,5]);
+      if (Math.abs(marker-pos)<17 || (hover && Math.abs(cursor.y-pos)<17) ||
+          labelY.some(v=>Math.abs(v-pos)<17)) continue;
+      ctx.fillStyle='#94a0b3';
+      ctx.textAlign='left';
+      ctx.fillText(formatValue(n),w+8,pos,axis-12);
+      labelY.push(pos);
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0,top,w,paneHeight);
+    ctx.clip();
+    drawStudy(chart,s,scale);
+    ctx.restore();
+    if (Number.isFinite(last) && !(hover && Math.abs(cursor.y-marker)<20)) {
+      chart.tag(formatValue(last),w,Math.min(base-2,marker),axis,primary.color,'#0a101b');
+    }
+    return { s, top, invert };
+  });
+}

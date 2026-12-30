@@ -11,7 +11,7 @@ priv struct Average {
 }
 
 /// Seed with the mean of the first full window. Update only after that.
-priv fn Average.smooth(mut state: Average, sample: f64, seen: u64, weight: f64) -> f64 {
+pub fn Average.smooth(mut state: Average, sample: f64, seen: u64, weight: f64) -> f64 {
     if seen <= state.length {
         state.value += (sample - state.value) / seen.to_f64()
     } else {
@@ -26,7 +26,7 @@ priv struct Momentum {
     priv losses: Average
 }
 
-priv fn Momentum.next(mut state: Momentum, delta: f64, changes: u64) -> f64 {
+pub fn Momentum.next(mut state: Momentum, delta: f64, changes: u64) -> f64 {
     let weight = 1.0 / state.gains.length.to_f64()
     let gain = state.gains.smooth(delta.max(0.0), changes, weight)
     let loss = state.losses.smooth((-delta).max(0.0), changes, weight)
@@ -44,10 +44,8 @@ priv struct Window {
     priv length: u64
 }
 
-priv fn Window.slide(mut state: Window, rows: [f64], i: u64) {
-    let close = rows[i * WIDTH + 4]
+pub fn Window.add(mut state: Window, close: f64, old: f64, i: u64) {
     if i >= state.length {
-        let old = rows[(i - state.length) * WIDTH + 4]
         let difference = old - state.mean
         state.mean -= difference / (state.length - 1).to_f64()
         state.squared -= difference * (old - state.mean)
@@ -98,14 +96,14 @@ pub fn studies(rows: [f64], mut out: [f64], ema: u32, sma: u32, rsi: u32, bands:
             out[pos] = exp.smooth(close, i + 1, 2.0 / (ema.to_f64() + 1.0))
         }
         if sma > 0 {
-            simple.slide(rows, i)
+            simple.add(close, if i >= simple.length { rows[(i - simple.length) * WIDTH + 4] } else { 0.0 }, i)
             if i + 1 >= simple.length { out[pos + 1] = simple.mean }
         }
         if i > 0 && rsi > 0 {
             out[pos + 2] = momentum.next(close - rows[(i - 1) * WIDTH + 4], i)
         }
         if bands > 0 {
-            envelope.slide(rows, i)
+            envelope.add(close, if i >= envelope.length { rows[(i - envelope.length) * WIDTH + 4] } else { 0.0 }, i)
             if i + 1 >= envelope.length {
                 let distance = 2.0 * (envelope.squared.max(0.0) / bands.to_f64()).sqrt()
                 out[pos + 3] = envelope.mean - distance

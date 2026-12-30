@@ -1,0 +1,134 @@
+namespace bloodchart
+
+priv fn stochastic(rows: [f64], x: [f64], p: Inputs, mut out: [f64]) {
+    let on_rsi = p.kind == 23
+    let n = if on_rsi { p.b } else { p.n }
+    let values = if on_rsi { relative_strength(x, p.n) } else { x.to_vec() }
+    let high = if on_rsi { extreme(values, n, true, false) }
+        else { extreme(source_values(rows, 2), n, true, false) }
+    let low = if on_rsi { extreme(values, n, false, false) }
+        else { extreme(source_values(rows, 3), n, false, false) }
+    for i in 0..x.len() {
+        let span = high[i] - low[i]
+        values[i] = if span == 0.0 { 0.0 } else { 100.0 * (values[i] - low[i]) / span }
+        if p.kind == 26 { out[i] = if span == 0.0 { 0.0 } else { values[i] - 100.0 } }
+    }
+    if p.kind != 26 {
+        let k = sma(values, if on_rsi { p.c } else { p.b })
+        let signal = sma(k, if on_rsi { p.d } else { p.c })
+        write_plot(mut out, 0, k)
+        write_plot(mut out, 1, signal)
+    }
+}
+
+priv fn difference(x: [f64], fast: u64, slow: u64, simple: bool, percent: bool) -> Vec<f64> {
+    let a = if simple { sma(x, fast) } else { ema(x, fast) }
+    let b = if simple { sma(x, slow) } else { ema(x, slow) }
+    for i in 0..x.len() {
+        let value = a[i] - b[i]
+        a[i] = if !percent { value } else if b[i] == 0.0 { std.f64.NAN } else { 100.0 * value / b[i] }
+    }
+    a
+}
+
+priv fn macd(x: [f64], p: Inputs, mut out: [f64]) {
+    let line = difference(x, p.n, p.b, p.d == 2, p.kind == 32)
+    let signal = if p.extra == 2.0 { sma(line, p.c) } else { ema(line, p.c) }
+    for i in 0..x.len() {
+        out[i] = line[i]
+        out[i + x.len()] = signal[i]
+        out[i + 2 * x.len()] = line[i] - signal[i]
+    }
+}
+
+priv fn commodity(x: [f64], n: u64, constant: f64, mut out: [f64]) {
+    if n > x.len() { return }
+    let mean = sma(x, n)
+    for i in n - 1..x.len() {
+        let total: f64 = 0.0
+        for j in i + 1 - n..i + 1 { total += (x[j] - mean[i]).abs() }
+        out[i] = if total > 0.0 { (x[i] - mean[i]) * n.to_f64() / (constant * total) } else { 0.0 }
+    }
+}
+
+priv fn momentum_ratio(x: [f64], p: Inputs, mut out: [f64]) {
+    let delta = changes(x, 1, false)
+    let magnitude = blank(x.len())
+    for i in 0..x.len() { magnitude[i] = delta[i].abs() }
+    let tsi = p.kind == 35
+    let num = if tsi { ema(ema(delta, p.n), p.b) } else { rolling_sum(delta, p.n) }
+    let den = if tsi { ema(ema(magnitude, p.n), p.b) } else { rolling_sum(magnitude, p.n) }
+    for i in 0..x.len() {
+        out[i] = if den[i] == 0.0 { 0.0 } else { 100.0 * num[i] / den[i] }
+    }
+    if tsi {
+        let main = out[0..x.len()].to_vec()
+        write_plot(mut out, 1, ema(main, p.c))
+    }
+}
+
+priv fn aroon(rows: [f64], n: u64, mut out: [f64]) {
+    let high = extreme(source_values(rows, 2), n + 1, true, true)
+    let low = extreme(source_values(rows, 3), n + 1, false, true)
+    for i in 0..high.len() {
+        out[i] = 100.0 * (1.0 - high[i] / n.to_f64())
+        out[high.len() + i] = 100.0 * (1.0 - low[i] / n.to_f64())
+    }
+}
+
+priv fn ultimate(rows: [f64], p: Inputs, mut out: [f64]) {
+    let tr = ranges(rows)
+    let buying = blank(tr.len())
+    tr[0] = std.f64.NAN
+    for i in 1..tr.len() {
+        let j = i * WIDTH
+        buying[i] = rows[j + 4] - rows[j + 3].min(rows[j - 2])
+    }
+    let lengths: Vec<u64> = [p.n, p.b, p.c]
+    let weight = 4.0
+    for length in lengths {
+        let total = rolling_sum(tr, length)
+        let pressure = rolling_sum(buying, length)
+        for i in 0..tr.len() {
+            if i < p.c { continue }
+            if length == p.n { out[i] = 0.0 }
+            if total[i] > 0.0 { out[i] += 100.0 * weight * pressure[i] / (7.0 * total[i]) }
+        }
+        weight *= 0.5
+    }
+}
+
+priv fn fisher(x: [f64], n: u64, mut out: [f64]) {
+    let high = extreme(x, n, true, false)
+    let low = extreme(x, n, false, false)
+    let normalized: f64 = 0.0
+    let value: f64 = 0.0
+    for i in 0..x.len() {
+        if i + 1 < n { continue }
+        let span = high[i] - low[i]
+        let scaled = if span > 0.0 { (x[i] - low[i]) / span - 0.5 } else { 0.0 }
+        normalized = (0.66 * scaled + 0.67 * normalized).clamp(-0.999, 0.999)
+        if i >= n { out[i + x.len()] = value }
+        value = 0.5 * ((1.0 + normalized) / (1.0 - normalized)).ln() + 0.5 * value
+        out[i] = value
+    }
+}
+
+priv fn detrended(x: [f64], n: u64, mut out: [f64]) {
+    let avg = sma(x, n)
+    let delay = n / 2 + 1
+    for i in 0..x.len() {
+        if i >= delay { out[i] = x[i - delay] - avg[i] }
+    }
+}
+
+priv fn choppiness(rows: [f64], n: u64, mut out: [f64]) {
+    let total = rolling_sum(ranges(rows), n)
+    let hi = extreme(source_values(rows, 2), n, true, false)
+    let lo = extreme(source_values(rows, 3), n, false, false)
+    for i in 0..hi.len() {
+        if hi[i] > lo[i] && total[i] > 0.0 {
+            out[i] = 100.0 * (total[i] / (hi[i] - lo[i])).ln() / n.to_f64().ln()
+        }
+    }
+}

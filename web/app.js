@@ -1,7 +1,9 @@
 import { createEngine } from './engine.js';
 import { coins, intervals, demoQuotes, market, parseCSV } from './data.js';
 import { icon, coinIcon } from './icons.js';
-import { Chart, colors, money, dateLabel, compact, clamp } from './chart.js';
+import { StudyPanel } from './study-panel.js';
+import { valueAt, formatValue } from './plots.js';
+import { Chart, money, dateLabel, compact, clamp } from './chart.js';
 
 const $ = id => document.getElementById(id);
 const press = (el, value) => el.setAttribute('aria-pressed', String(value));
@@ -14,12 +16,7 @@ const small = matchMedia('(max-width: 860px)');
 let engine, chart, demo, file, request = 0, refreshed, timer, toastTimer, loading = false;
 let minutes = 60, source = 'demo', coin = coins[0], quotes = {}, range = '';
 let replay = false, speed = 1, stale = false;
-const periods = { ema: 20, sma: 50, rsi: 14, bands: 0, vwap: false, volume: true };
-const definitions = {
-  ema: ['Exponential moving average', 20], sma: ['Simple moving average', 50],
-  bands: ['Bollinger bands (2σ)', 20], rsi: ['Relative strength index', 14],
-  vwap: ['VWAP · UTC session'], volume: ['Volume']
-};
+let studies;
 const styles = { candles: 'Candlesticks', line: 'Line', area: 'Area' };
 const tools = {
   cross: 'Crosshair & pan (Esc)', trend: 'Trend line (T)', horizontal: 'Horizontal line (H)',
@@ -118,24 +115,67 @@ function symbolDialog(edit = false) {
   };
   $('query').focus();
 }
-function indicators() {
-  let content = '';
-  for (const [id, [title, fallback]] of Object.entries(definitions)) {
-    const field = fallback ? `<input id="${id}Period" type="number" min="2" max="500" aria-label="${title} period" value="${periods[id] || fallback}" required>` : '';
-    content += `<div class="flex formrow"><label><input id="${id}" type="checkbox" ${periods[id] ? 'checked' : ''}>${title}</label>${space}${field}</div>`;
-  }
-  modal('Indicators', `<form id="indicators">${content}<button class="primary" type="submit">Apply changes</button></form>`);
-  $('indicators').onsubmit = e => {
-    e.preventDefault();
-    for (const id of Object.keys(definitions)) {
-      periods[id] = definitions[id][1] ? ($(id).checked ? Number($(id + 'Period').value) : 0) : $(id).checked;
-    }
-    chart.study(periods);
-    $('modal').close();
-  };
+function indicatorActions(e) {
+  const button = e.target.closest('[data-study]');
+  if (!button) return;
+  const index = Number(button.dataset.study);
+  const item = studies.items[index];
+  if (!item) return;
+  if (button.dataset.action === 'edit') studies.settings(item.code, index);
+  else studies.change(index, button.dataset.action);
 }
+
+function studyLabel(s) {
+  const plots = s.plots.map((plot,k) => plot.enabled ?
+    `<b title="${plot.name}" data-plot="${k}" style="color:${plot.color}"></b>` : '').join('');
+  return `<div class="studyLegend" data-label="${s.index}">
+    <button data-study="${s.index}" data-action="edit" title="${s.def.name} settings">
+      <i class="swatch" style="background:${s.plots.find(p=>p.enabled).color}"></i>${s.label}</button>
+    <span class="readouts">${plots}</span>
+    <span class="legendTools">
+      <button data-study="${s.index}" data-action="hide" title="Hide ${s.def.short}">${icon('eye',15)}</button>
+      <button data-study="${s.index}" data-action="edit" title="Edit ${s.def.short}">${icon('config',15)}</button>
+      <button data-study="${s.index}" data-action="remove" title="Remove ${s.def.short}">${icon('close',15)}</button>
+    </span></div>`;
+}
+
+let lastLegend;
+function showStudies(i, panes) {
+  if (lastLegend !== chart.studies) {
+    lastLegend = chart.studies;
+    $('values').innerHTML = chart.studies.active.filter(s=>!s.def.pane).map(studyLabel).join('');
+    $('toggleValues').hidden = !$('values').childElementCount;
+    $('paneLabels').innerHTML = panes.map(p=>studyLabel(p.s)).join('');
+    $('studyBadge').textContent = chart.studies.active.length || '';
+    $('studies').title = 'Indicators (I) · ' + chart.studies.active.length + ' visible';
+  }
+  const top = $('legend').offsetTop + $('legend').offsetHeight + 6;
+  $('values').style.top = top + 'px';
+  $('values').style.maxHeight = Math.max(42, (chart.view.divider-top)*.48) + 'px';
+  panes.forEach((p,k) => { $('paneLabels').children[k].style.top = p.top+4+'px'; });
+  for (const s of chart.studies.active) {
+    const el = document.querySelector('[data-label="'+s.index+'"]');
+    let displayed = 0;
+    for (const field of el.querySelectorAll('[data-plot]')) {
+      const plot = s.plots[field.dataset.plot];
+      const v = valueAt(plot, i, chart.limit);
+      field.hidden = !Number.isFinite(v);
+      if (field.hidden) continue;
+      displayed++;
+      field.textContent = s.def.code===46 ? compact(v) : formatValue(v,s.def.pane?null:coin.digits);
+      if (plot.shape==='histogram') {
+        const positive = s.def.code===46 ? chart.rows[i*6+4]>=chart.rows[i*6+1] :
+          s.def.slope ? v>=valueAt(plot,i-1,chart.limit) : v>=0;
+        field.style.color = positive ? plot.color : s.item.negative;
+      }
+    }
+    el.querySelector('.readouts').classList.toggle('empty', !displayed);
+  }
+}
+
 function help() {
-  modal('Using BloodChart', `<p>Scroll to zoom around the cursor. Drag to pan. Select a drawing tool and drag or choose two points. The magnet snaps drawings to OHLC prices.</p>
+  modal('Using BloodChart', `<p>Press <kbd>I</kbd> to search the indicator library. Click a study name to add it, or its sliders to configure it first. Click a chart legend to edit a study. Use On chart to unhide or reorder studies.</p><p>Scroll to zoom around the cursor. Drag to pan. Select a drawing tool and drag or choose two points. The magnet snaps drawings to OHLC prices.</p>
+    <p>If panes extend below the chart, scroll to see them. Hold Ctrl or Command while scrolling to zoom. Use the chevron next to the ticker to collapse indicator labels.</p>
     <p>Replay hides the latest bars. Step through one bar at a time or press play. Drawings are saved per market, data source and interval in this browser.</p>
     <p><kbd>/</kbd> Search &nbsp; <kbd>Home</kbd> Reset &nbsp; <kbd>Esc</kbd> Cancel</p>
     <p><kbd>T</kbd> Trend &nbsp; <kbd>H</kbd> Horizontal &nbsp; <kbd>M</kbd> Measure</p>
@@ -198,29 +238,15 @@ function detail() {
     <div class="gauge"><i style="left:${position}%"></i></div></div>
     <div class="between"><span class="muted">${label} volume</span><span>${compact(volume)} ${currency ? coin.id : ''}</span></div>`;
 }
-function legend(i, dividerY) {
-  const o = i * 6, r = chart.rows, lines = chart.lines;
+function legend(i, panes) {
+  const o = i * 6, r = chart.rows;
   const format = v => money(v, coin.digits);
   const delta = (r[o + 4] / r[o + 1] - 1) * 100;
   const style = tone(delta);
   $('ohlc').innerHTML = ['O','H','L','C'].map((name, k) =>
     `<span>${name} <b class="${style}">${format(r[o + 1 + k])}</b></span>`).join('') +
     `<b class="${style} wide">${pct(delta)}</b>`;
-  let values = '';
-  for (const [name, index] of [['ema',0],['sma',1],['bands',3],['vwap',5]]) {
-    if (!periods[name]) continue;
-    const value = name === 'bands' ? format(lines[o+3]) + ' – ' + format(lines[o+4]) : format(lines[o + index]);
-    const label = name === 'vwap' ? 'VWAP' : (name === 'bands' ? 'BB' : name.toUpperCase()) + ' ' + periods[name];
-    values += `<div><i class="swatch" style="background:${colors[name]}"></i>${label}<b style="color:${colors[name]}">${value}</b></div>`;
-  }
-  if (periods.volume) values += `<div>Vol <b class="${style}">${compact(r[o + 5])}</b></div>`;
-  $('values').innerHTML = values;
-  $('values').style.top = ($('legend').offsetTop + $('legend').offsetHeight + 7) + 'px';
-  $('rsiLabel').hidden = !dividerY;
-  if (dividerY) {
-    $('rsiLabel').style.top = (dividerY + 8) + 'px';
-    $('rsiLabel').innerHTML = `RSI ${periods.rsi} <b style="color:${colors.rsi}">${money(lines[o + 2], 2)}</b>`;
-  }
+  showStudies(i, panes);
   if (range && (chart.end !== chart.limit || chart.count !== rangeCount(range))) setRange('');
 }
 
@@ -299,7 +325,7 @@ async function load(mode, asset, interval, refresh = false, targetRange = '') {
     quotes = book;
     stale = false;
     const marks = refresh ? chart.marks : source === 'csv' ? [] : read(key(), []);
-    chart.load(rows, coin, periods, marks, refresh);
+    chart.load(rows, coin, studies.items, marks, refresh, minutes);
     if (!refresh) {
       chooseTool('cross');
       setRange('');
@@ -468,16 +494,36 @@ function snapshot() {
   chart.render();
   const canvas = document.createElement('canvas');
   const factor = chart.canvas.width / chart.canvas.clientWidth;
-  canvas.width = chart.canvas.width;
-  canvas.height = chart.canvas.height + Math.ceil(40 * factor);
+  const width = chart.canvas.clientWidth;
   const c = canvas.getContext('2d');
+  const legend = [];
+  let x = 14, header = 40;
+  c.font = '12px sans-serif';
+  for (const study of chart.studies.active.filter(s=>!s.def.pane)) {
+    const size = c.measureText(study.label).width + 32;
+    if (x > 14 && x + size > width) { x=14; header+=20; }
+    legend.push({study,x,y:header+6});
+    x += size;
+  }
+  if (legend.length) header += 20;
+  canvas.width = chart.canvas.width;
+  canvas.height = chart.canvas.height + Math.ceil(header * factor);
   c.fillStyle = '#14181f';
   c.fillRect(0, 0, canvas.width, canvas.height);
   c.drawImage(chart.canvas, 0, canvas.height - chart.canvas.height);
   c.scale(factor, factor);
   c.fillStyle = '#e7ebf2';
   c.font = 'bold 14px sans-serif';
-  c.fillText([coin.pair, intervals.get(minutes) || 'Raw', source, replay ? 'replay' : '', 'BloodChart'].filter(Boolean).join('   ·   '), 14, 25);
+  c.fillText([coin.pair, intervals.get(minutes) || 'Raw', source, replay ? 'replay' : '', 'BloodChart'].filter(Boolean).join('   ·   '), 14, 25, width - 28);
+  c.font = '12px sans-serif';
+  const label = (study,x,y) => {
+    c.fillStyle = study.plots.find(p=>p.enabled).color;
+    c.fillRect(x,y-5,12,2);
+    c.fillStyle = '#d5ddea';
+    c.fillText(study.label,x+17,y,width-40);
+  };
+  legend.forEach(({study,x,y})=>label(study,x,y));
+  chart.studies.panes.forEach((study,k)=>label(study,14,header+$('paneLabels').children[k].offsetTop+14));
   canvas.toBlob(blob => download(blob, coin.pair + '.png'));
 }
 
@@ -493,7 +539,22 @@ function setup() {
       else await document.documentElement.requestFullscreen();
     } catch { notify('Fullscreen is unavailable here.'); }
   });
-  control('studies', icon('studies') + '<span class="wide">Indicators</span>', indicators);
+  studies = new StudyPanel(read, save, items => chart.study(items));
+  const toggleValues = collapsed => {
+    $('values').hidden = chart.collapsed = collapsed;
+    $('toggleValues').setAttribute('aria-expanded', String(!collapsed));
+    $('toggleValues').title = (collapsed ? 'Show' : 'Collapse') + ' indicator labels';
+    $('toggleValues').setAttribute('aria-label', $('toggleValues').title);
+    $('toggleValues').innerHTML = icon(collapsed ? 'down' : 'up',16);
+  };
+  toggleValues(read('collapsed',false) === true);
+  $('toggleValues').onclick = () => {
+    toggleValues(!chart.collapsed);
+    save('collapsed',chart.collapsed);
+    chart.paint();
+  };
+  control('studies', icon('studies') + '<span class="wide">Indicators</span><span id="studyBadge"></span>', () => studies.open());
+  $('paneLabels').onclick = $('values').onclick = indicatorActions;
   control('replay', icon('replay') + '<span class="wide">Replay</span>', toggleReplay);
   control('fit', 'Reset', () => { setRange(''); chart.reset(); });
   const credit = document.querySelector('.credit');
@@ -526,7 +587,7 @@ function setup() {
   });
   $('modal').onclick = e => { if (e.target === $('modal') && !e.target.matches(':hover')) $('modal').close(); };
   document.addEventListener('keydown', e => {
-    if ($('modal').open || !chart.rows) return;
+    if ($('modal').open || $('library').open || !chart.rows) return;
     const key = e.key.toLowerCase();
     if (key === 'escape') {
       $('menu').hidden = true;
@@ -541,7 +602,7 @@ function setup() {
       }
       return;
     }
-    const action = { '/': 'symbol', home: 'fit', t: 'trend', h: 'horizontal', m: 'measure',
+    const action = { i: 'studies', '/': 'symbol', home: 'fit', t: 'trend', h: 'horizontal', m: 'measure',
       '+': 'plus', '=': 'plus', '-': 'minus', '?': 'help' }[key];
     if (action) { e.preventDefault(); $(action).click(); }
     if (replay && (key === 'arrowright' || key === 'arrowleft')) {
