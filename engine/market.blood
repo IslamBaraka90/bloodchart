@@ -24,7 +24,7 @@ pub fn candles(rows: [f64], mut out: [f64], seconds: u32) -> i32 {
     if rows.len() % WIDTH != 0 || out.len() < rows.len() { return 0 }
     let step = seconds.to_f64()
     // The epoch was a Thursday. Monday weeks start three days before it.
-    let offset = if seconds == 604800 { 259200.0 } else { 0.0 }
+    let offset = if seconds != 0 && seconds % 604800 == 0 { 259200.0 } else { 0.0 }
     let count: u64 = 0
     for n in 0..rows.len() / WIDTH {
         let i = n * WIDTH

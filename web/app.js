@@ -1,9 +1,13 @@
 import { createEngine } from './engine.js';
-import { coins, intervals, demoQuotes, market, quotesFor, parseCSV } from './data.js';
+import { coins, intervals, demoQuotes, market, quotesFor, parseCSV, aggregatePeriod } from './data.js';
+import { intervalName, demoBars, krakenStep, validInterval, restriction, customPicker } from './intervals.js';
 import { KrakenFeed, mergeBar } from './stream.js';
 import { FrameBook } from './frames.js';
 import { Templates } from './templates.js';
 import { AlertBook } from './alerts.js';
+import { ComparePanel } from './compare.js';
+import { LayoutManager } from './layouts.js';
+import { scales } from './scales.js';
 import { icon, coinIcon } from './icons.js';
 import { StudyPanel } from './study-panel.js';
 import { valueAt, formatValue } from './plots.js';
@@ -31,14 +35,18 @@ const read = (key, fallback) => {
   catch { return fallback; }
 };
 function save(key, value) {
-  try { localStorage.setItem('bloodchart.' + key, JSON.stringify(value)); }
-  catch { notify('Storage unavailable. Changes will last until you close this tab.'); }
+  try { localStorage.setItem('bloodchart.' + key, JSON.stringify(value)); return true; }
+  catch { notify('Storage unavailable. Changes will last until you close this tab.'); return false; }
 }
 const initial = coins.slice(0, 9).map(c => c.id);
 const favorites = read('watchlist', initial);
 let watch = coins.filter(c => Array.isArray(favorites) && favorites.includes(c.id));
 if (!watch.length) watch = coins.slice(0, 9);
 coin = watch[0];
+let nativeRows, recent=[];
+let compare, layouts;
+const savedIntervals=read('recentIntervals',[]);
+if (Array.isArray(savedIntervals)) recent=savedIntervals.filter(validInterval).slice(0,8);
 
 function notify(message) {
   $('toast').textContent = message;
@@ -193,6 +201,8 @@ function help() {
     <p><kbd>T</kbd> Trend &nbsp; <kbd>H</kbd> Horizontal &nbsp; <kbd>M</kbd> Measure</p>
     <p><kbd>Ctrl Z</kbd> Undo &nbsp; <kbd>Ctrl Y</kbd> Redo &nbsp; <kbd>+ / −</kbd> Zoom</p>
     <p>Press <kbd>A</kbd> for alerts or <kbd>L</kbd> for templates. Alerts monitor this open chart. Test Demo and CSV rules by stepping forward in Replay. Choose a study’s Timeframe in Inputs to sample closed candles from another interval.</p>
+    <p>Press <kbd>C</kbd> for custom intervals or <kbd>B</kbd> to compare up to four other symbols. Percentages start at the first visible candle shared by all symbols. Use the scale menu below the chart for linear, logarithmic, percentage or indexed values.</p>
+    <p>Press <kbd>W</kbd> to save or open a chart layout on this device. A layout includes the view, watchlist, drawings, studies and comparisons. Use Previous layout to return to the view you just left.</p>
     <p>Demo prices are synthetic. Select Kraken for live updates. A green dot means the stream is connected. During reconnection the app tries to refresh snapshots every minute. The latest candle may be unfinished.</p>
     <p>Import a CSV with the header <code>time,open,high,low,close,volume</code> and numeric rows in increasing Unix seconds. Files stay on this device.</p>`);
 }
@@ -253,6 +263,7 @@ function detail() {
     <div class="between"><span class="muted">${label} volume</span><span>${compact(volume)} ${currency ? coin.id : ''}</span></div>`;
 }
 function legend(i, panes) {
+  compare.legend(i);
   const o = i * 6, r = chart.rows;
   const format = v => money(v, coin.digits);
   const delta = (r[o + 4] / r[o + 1] - 1) * 100;
@@ -265,9 +276,10 @@ function legend(i, panes) {
 }
 
 function sourceMenu() {
+  const target=minutes>=1?minutes:60;
   const choices = [
-    ['Demo data', 'candles', () => load('demo', coin === file?.coin ? watch[0] : coin, minutes || 60), source === 'demo'],
-    ['Kraken · Live stream', 'refresh', () => load('kraken', coin === file?.coin ? watch[0] : coin, minutes || 60), source === 'kraken'],
+    ['Demo data', 'candles', () => load('demo', coin === file?.coin ? watch[0] : coin, target), source === 'demo'],
+    ['Kraken · Live stream', 'refresh', () => load('kraken', coin === file?.coin ? watch[0] : coin, restriction(target,'kraken')?60:target), source === 'kraken'],
     ['Import CSV', 'upload', () => $('csv').click()],
     ['Export CSV', 'export', exportCSV]
   ];
@@ -276,14 +288,32 @@ function sourceMenu() {
 }
 function select(asset) {
   if (small.matches) sidebar(false);
-  load(source === 'csv' ? 'demo' : source, asset, minutes || 60);
+  load(source === 'csv' ? 'demo' : source, asset, minutes>=1?minutes:60);
 }
 function available() {
-  if (source !== 'csv') return [...intervals];
-  return [[0, 'Raw'], ...[...intervals].filter(([m]) => m * 60 >= file.shortest && m * 60 % file.shortest === 0)];
+  return [...new Set([0,...intervals.keys(),minutes,...recent])].filter(m=>!restriction(m,source,file))
+    .map(m=>[m,intervalName(m)]);
+}
+function customInterval() {
+  customPicker(modal,source,file,minutes,recent,m=>load(source,coin,m),m=>{
+    recent=recent.filter(i=>i!==m);
+    save('recentIntervals',recent);
+    controls();
+  });
+}
+function changeScale(mode) {
+  if (!Number.isInteger(mode) || !scales[mode]) mode=0;
+  chart.scaleMode=mode;
+  save('scale',mode);
+  const caption=['Linear','Log','%','100'][mode];
+  control('scaleMode',caption+icon('down',12),()=>menu('scaleMode',scales.map((name,i)=>
+    [name,null,()=>changeScale(i),i===chart.scaleMode])));
+  $('scaleMode').title='Price scale · '+scales[mode]+(mode>=2?' from the first shared visible close':'');
+  $('scaleMode').setAttribute('aria-pressed',String(mode!==0));
+  chart.paint();
 }
 function controls() {
-  const label = intervals.get(minutes) || 'Raw';
+  const label = intervalName(minutes);
   document.title = coin.pair + ' · ' + label + ' — BloodChart';
   $('ticker').innerHTML = coinIcon(coin.id, 24) + coin.name + (source === 'csv' ? '' : ' / U.S. Dollar') + `<small>·&nbsp; ${label}</small>`;
   control('symbol', icon('search', 17) + coin.pair, () => symbolDialog());
@@ -294,10 +324,13 @@ function controls() {
     button.textContent = text;
     press(button, n === minutes);
     button.onclick = () => load(source, coin, n);
-    $('intervals').append(button);
+    if (intervals.has(n) || n===0) $('intervals').append(button);
     return [text, null, button.onclick, n === minutes];
   });
-  control('intervalMenu', label + icon('down', 13), () => menu('intervalMenu', options));
+  options.push(['Custom interval…','clock',customInterval]);
+  const custom=minutes!==0 && !intervals.has(minutes);
+  control('intervalMenu','<span class="'+(custom?'customLabel':'intervalLabel')+'">'+label+'</span>'+icon('down',13),()=>menu('intervalMenu',options));
+  press($('intervalMenu'),custom);
   control('type', icon(chart.style) + icon('down', 13), () => menu('type',
     Object.entries(styles).map(([key, value]) => [value, key, () => {
       chart.style = key;
@@ -324,7 +357,7 @@ function sourceButton() {
 function alertContext() {
   const simulation = replay || source!=='kraken';
   const channel=simulation?'Replay':'Live';
-  const label=intervals.get(minutes)||'Raw';
+  const label=intervalName(minutes);
   const market=[source==='kraken'?'Kraken':source==='csv'?'CSV':'Demo',coin.pair,label,channel].join(' · ');
   return {chart,simulation,market,playing:replay,status:streamState,
     scope:[source,source==='csv'?file.id:coin.id,minutes,channel].join('/')};
@@ -359,10 +392,12 @@ function stopStream() {
   streamState='';
 }
 function replaceHistory(result) {
+  nativeRows=result.base;
   quotes=result.quotes;
   refreshed=new Date();
   stale=false;
   chart.tick(result.rows,studies.items);
+  compare.refresh();
   frames.refresh(true);
   alerts.reset();
   listQuotes();
@@ -372,7 +407,10 @@ function replaceHistory(result) {
 function startStream(recover=false) {
   stopStream();
   if (source!=='kraken' || replay) return;
-  const feed = stream = new KrakenFeed(coin,minutes,{
+  const step=krakenStep(minutes);
+  const feed = stream = new KrakenFeed(coin,step,{
+    symbols:()=>compare.symbols(),
+    extra:(asset,bar)=>compare.update(asset,bar),
     status(state) {
       streamState=state;
       if (state==='Live') { stale=false; alerts.reset(); }
@@ -385,9 +423,11 @@ function startStream(recover=false) {
     },
     bar(bar,baseline) {
       const before=chart.rows;
-      const rows=mergeBar(before,bar,minutes);
-      if (!rows) return false;
-      if (rows===before) return true;
+      const base=mergeBar(nativeRows,bar,step);
+      if (!base) return false;
+      if (base===nativeRows) return true;
+      nativeRows=base;
+      const rows=aggregatePeriod(engine,base,step,minutes);
       const rollover=rows.at(-6)!==before.at(-6);
       refreshed=new Date();
       lastUpdate=Date.now();
@@ -422,7 +462,9 @@ async function snapshotRefresh() {
   }
 }
 
-async function load(mode, asset, interval, targetRange = '') {
+async function load(mode, asset, interval, targetRange = '', layout=null) {
+  const reason=restriction(interval,mode,file);
+  if (reason) { notify(reason); return false; }
   const token = ++request;
   loading = true;
   endReplay(false);
@@ -435,11 +477,12 @@ async function load(mode, asset, interval, targetRange = '') {
       const response = await market(engine, asset, interval);
       if (token !== request) return;
       rows = response.rows;
+      nativeRows=response.base;
       book = response.quotes;
       refreshed = new Date();
     } else {
       raw = mode==='csv' ? file.rows : engine.demo(asset);
-      rows = engine.candles(raw, interval);
+      rows = mode==='csv' ? engine.candles(raw,interval) : demoBars(engine,raw,interval);
       book = mode === 'csv' ? {} : demo;
     }
     frames?.close();
@@ -451,17 +494,40 @@ async function load(mode, asset, interval, targetRange = '') {
     });
     coin = asset;
     minutes = interval;
+    if (minutes && !intervals.has(minutes)) {
+      recent=[minutes,...recent.filter(m=>m!==minutes)].slice(0,8);
+      save('recentIntervals',recent);
+    }
     source = mode;
     quotes = book;
     stale = false;
-    const marks = source === 'csv' ? [] : read(key(), []);
+    if (layout) {
+      watch=layout.watch.map(id=>coins.find(c=>c.id===id));
+      save('watchlist',layout.watch);
+      chart.style=layout.style;
+      chart.hidden=Boolean(layout.hidden);
+      chart.snap=Boolean(layout.snap);
+      studies.items=layout.items;
+      save('studies.v2',layout.items);
+      lastLegend=null;
+      changeScale(layout.mode);
+      if (chart.collapsed!==layout.collapsed) $('toggleValues').click();
+    }
+    const marks = layout ? layout.marks : source === 'csv' ? [] : read(key(), []);
     chart.load(rows,coin,studies.items,marks,false,minutes,frames);
+    if (layout) {
+      let end=chart.total;
+      if (!layout.follow) while (end>1 && rows[(end-1)*6]>layout.endTime) end--;
+      chart.window(layout.count,end);
+    }
+    compare.apply(layout?.compare ?? compare.selection(),true);
     alerts.reset();
     chooseTool('cross');
     setRange('');
     controls();
     startStream();
     if (targetRange) showRange(targetRange);
+    return true;
   } catch (error) {
     if (token !== request) return;
     if (!chart.rows) throw error;
@@ -635,7 +701,9 @@ function snapshot() {
   const legend = [];
   let x = 14, header = 40;
   c.font = '12px sans-serif';
-  for (const study of chart.studies.active.filter(s=>!s.def.pane)) {
+  const extras=chart.comparisons.map(s=>({label:s.asset.pair+' '+$('compare-'+s.asset.id).textContent,
+    plots:[{enabled:true,color:s.color}]}));
+  for (const study of [...extras,...chart.studies.active.filter(s=>!s.def.pane)]) {
     const size = c.measureText(study.label).width + 32;
     if (x > 14 && x + size > width) { x=14; header+=20; }
     legend.push({study,x,y:header+6});
@@ -650,7 +718,7 @@ function snapshot() {
   c.scale(factor, factor);
   c.fillStyle = '#e7ebf2';
   c.font = 'bold 14px sans-serif';
-  c.fillText([coin.pair, intervals.get(minutes) || 'Raw', source, replay ? 'replay' : '', 'BloodChart'].filter(Boolean).join('   ·   '), 14, 25, width - 28);
+  c.fillText([coin.pair, intervalName(minutes), source, scales[chart.scaleMode], replay ? 'replay' : '', 'BloodChart'].filter(Boolean).join('   ·   '), 14, 25, width - 28);
   c.font = '12px sans-serif';
   const label = (study,x,y) => {
     c.fillStyle = study.plots.find(p=>p.enabled).color;
@@ -661,6 +729,20 @@ function snapshot() {
   legend.forEach(({study,x,y})=>label(study,x,y));
   chart.studies.panes.forEach((study,k)=>label(study,14,header+$('paneLabels').children[k].offsetTop+14));
   canvas.toBlob(blob => download(blob, coin.pair + '.png'));
+}
+
+function captureLayout() {
+  return {source,symbol:coin.id,minutes,style:chart.style,mode:chart.scaleMode,
+    fileId:source==='csv'?file.id:null, watch:watch.map(c=>c.id), items:studies.items,
+    compare:compare.selection(),marks:chart.marks,snap:chart.snap,hidden:chart.hidden,collapsed:chart.collapsed,
+    count:chart.count, endTime:chart.rows[(chart.end-1)*6], follow:chart.end===chart.total};
+}
+async function openLayout(v) {
+  if (v.source==='csv' && file?.id!==v.fileId) {
+    notify('Import the same CSV before opening this layout.'); return false;
+  }
+  const asset=v.source==='csv'?file.coin:coins.find(c=>c.id===v.symbol);
+  return load(v.source,asset,v.minutes,'',v);
 }
 
 function setup() {
@@ -681,6 +763,11 @@ function setup() {
     alerts.reset();
   },()=>available().map(([n])=>n));
   templates = new Templates(studies,read,save,notify,modal);
+  compare = new ComparePanel(chart,()=>({coin,source,minutes,stream}),modal,notify,changeScale);
+  layouts = new LayoutManager(read,save,modal,notify,captureLayout,openLayout);
+  control('layouts',icon('layouts',16)+'<span class="layoutLabel">Layouts</span>',()=>layouts.open());
+  control('compare',icon('compare',18),()=>compare.open());
+  changeScale(read('scale',0));
   control('templates',icon('layers')+'<span class="toolLabel">Templates</span>',()=>templates.open());
   $('templates').title='Indicator templates (L)';
   control('alerts',icon('bell')+'<span class="wide">Alerts</span><span id="alertCount"></span>',()=>alerts.open());
@@ -754,7 +841,8 @@ function setup() {
       }
       return;
     }
-    const action = { i: 'studies', a:'alerts', l:'templates', '/': 'symbol', home: 'fit', t: 'trend', h: 'horizontal', m: 'measure',
+    if (key==='c') { e.preventDefault(); customInterval(); return; }
+    const action = { i: 'studies', a:'alerts', l:'templates', b:'compare', w:'layouts', '/': 'symbol', home: 'fit', t: 'trend', h: 'horizontal', m: 'measure',
       '+': 'plus', '=': 'plus', '-': 'minus', '?': 'help' }[key];
     if (action) { e.preventDefault(); $(action).click(); }
     if (replay && (key === 'arrowright' || key === 'arrowleft')) {

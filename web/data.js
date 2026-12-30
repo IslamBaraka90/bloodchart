@@ -1,3 +1,5 @@
+import { krakenStep } from './intervals.js';
+
 export const coins = [
   // Symbol, name, synthetic last, demo seed, precision, ticker response key.
   ['BTC', 'Bitcoin', 68432.15, 234, 2, 'XXBTZUSD'],
@@ -35,12 +37,25 @@ async function kraken(path) {
   return result;
 }
 
-export async function historyFor(engine, coin, minutes) {
-  const history = await kraken(`OHLC?pair=${coin.pair}&interval=${minutes}`);
+export async function periodFor(engine, coin, minutes) {
+  const step=krakenStep(minutes);
+  const history = await kraken(`OHLC?pair=${coin.pair}&interval=${step}`);
   const bars = Object.values(history).find(Array.isArray);
   if (!bars?.length) throw new Error('No candles returned.');
-  return engine.candles(Float64Array.from(
+  const base = engine.candles(Float64Array.from(
     bars.flatMap(([time, o, h, l, c, , volume]) => [time, o, h, l, c, volume])), 0);
+  return {base,step,rows:aggregatePeriod(engine,base,step,minutes)};
+}
+
+export function aggregatePeriod(engine,base,step,minutes) {
+  if (step===minutes) return base;
+  const rows=engine.candles(base,minutes);
+  // The first bucket may predate Kraken's available history.
+  return rows.length>6 && rows[0]<base[0] ? rows.subarray(6) : rows;
+}
+
+export async function historyFor(engine,coin,minutes) {
+  return (await periodFor(engine,coin,minutes)).rows;
 }
 
 export async function quotesFor(engine) {
@@ -56,9 +71,9 @@ export async function quotesFor(engine) {
 }
 
 export async function market(engine, coin, minutes) {
-  const [rows,quotes] = await Promise.all([historyFor(engine,coin,minutes), quotesFor(engine)]);
+  const [period,quotes] = await Promise.all([periodFor(engine,coin,minutes), quotesFor(engine)]);
   if (!quotes[coin.id]) throw new Error('No quote returned.');
-  return { rows, quotes };
+  return { ...period, quotes };
 }
 
 // A narrow, unquoted OHLCV dialect. Reject missing values before Number("") can become 0.

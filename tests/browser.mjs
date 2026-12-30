@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { server } from '../scripts/serve.mjs';
 import { catalog, defaults } from '../web/library.js';
 import { workflows } from './workflows.mjs';
+import { workspace } from './workspace.mjs';
 
 const browser = await chromium.launch();
 const errors = [];
@@ -12,6 +13,7 @@ try {
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   await workflows(browser,origin);
+  await workspace(browser,origin);
   const p = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   p.setDefaultTimeout(6500);
   p.on('pageerror', e => errors.push(e.message));

@@ -1,5 +1,6 @@
 import { catalog, byCode, defaults, validate, caption } from './library.js';
 import { icon } from './icons.js';
+import { intervalName } from './intervals.js';
 
 const $ = id => document.getElementById(id);
 const labels = { 0: 'Raw', 5: '5m', 15: '15m', 60: '1h', 240: '4h', 1440: '1D', 10080: '1W' };
@@ -182,6 +183,7 @@ export class StudyPanel {
       const label = item.levels.length===1?'Reference level':k===0?'Lower level':'Upper level';
       return `<label class="param">${label}<input type="number" name="level${k}" step="any" value="${value}" required></label>`;
     }).join('');
+    const choices = new Set([...this.timeframes(), item.timeframe || 0]);
     const visibility = Object.entries(labels).map(([key,label]) =>
       `<label><input type="checkbox" name="interval" value="${key}" ${check(item.intervals.includes(Number(key)))}>${label}</label>`).join('');
     el.innerHTML = `<div class="libHead">${back ? glyph('back','back','Back') : ''}<h2 id="libraryTitle">${def.name}</h2>
@@ -190,14 +192,15 @@ export class StudyPanel {
         `<button data-tab="${tab}" aria-pressed="${tab==='Inputs'}">${tab}</button>`).join('')}</div>
       <form id="studyForm" novalidate>
       <div class="options" id="Inputs"><label class="param">Timeframe<select name="timeframe">
-        <option value="0">Chart</option>${Object.entries(labels).filter(([v])=>v!=='0').map(([v,t])=>
-          `<option value="${v}" ${item.timeframe===Number(v)?'selected':''} ${this.timeframes().includes(Number(v))?'':'disabled'}>${t}</option>`).join('')}
+        <option value="0">Chart</option>${[...choices].filter(Boolean).sort((a,b)=>a-b).map(v=>
+          `<option value="${v}" ${item.timeframe===v?'selected':''}>${intervalName(v)}</option>`).join('')}
         </select></label>
         <small id="frameInfo"></small>${def.fields.map(field).join('')}
         <p>${def.pane ? 'Drawn in its own pane.' : 'Drawn on the price chart.'} ${def.code===12?'Anchors use UTC.':def.code===19?'Displacement uses the selected timeframe.':''}</p></div>
       <div class="options" id="Style" hidden>${style}
         ${def.fill ? `<div class="param"><label><input type="checkbox" name="fill" ${check(item.fill)}>Shade between lines</label></div>` : ''}${levels}</div>
-      <div class="options" id="Visibility" hidden><p>Show this study on the selected chart intervals.</p><div class="visGrid">${visibility}</div></div>
+      <div class="options" id="Visibility" hidden><p>Show this study on the selected chart intervals.</p><div class="visGrid">${visibility}
+      <label><input type="checkbox" name="custom" ${check(item.custom!==false)}>Custom</label></div></div>
       <p id="invalid" role="alert" hidden></p>
       <div class="libFoot"><button type="button" id="restore">Reset defaults</button>${index>=0?glyph('remove','trash','Remove'):''}
         <div class="space"></div><button type="button" id="cancel">Cancel</button>
@@ -220,7 +223,7 @@ export class StudyPanel {
     const timeframe = form.elements.timeframe;
     timeframe.onchange = () => {
       $('frameInfo').textContent = timeframe.value==='0' ? 'Follows the chart interval.' :
-        'Uses closed '+labels[timeframe.value]+' bars on other chart intervals. Visibility is set separately.';
+        'Uses closed '+intervalName(Number(timeframe.value))+' bars on other chart intervals. Visibility is set separately.';
     };
     timeframe.onchange();
     form.onsubmit = event => {
@@ -237,6 +240,7 @@ export class StudyPanel {
       }
       const data = new FormData(form);
       item.timeframe = Number(timeframe.value);
+      item.custom=data.has('custom');
       for (const f of def.fields) item.params[f.key] = Number(data.get(f.key));
       item.plots.forEach((plot,k) => {
         plot.enabled = data.has('show'+k);

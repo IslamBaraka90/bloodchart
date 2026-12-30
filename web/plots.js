@@ -1,4 +1,6 @@
 import { byCode, caption } from './library.js';
+import { visibleAt, secondsFor } from './intervals.js';
+import { compareWindow } from './scales.js';
 
 // The plotted bar and the observation's timestamp can differ for Ichimoku.
 // Bound the input index as well as the display index during replay.
@@ -25,11 +27,11 @@ export function compute(engine, rows, items, interval, previous, book) {
   const cache = new Map();
   const mappings = new Map();
   const active = [];
-  const seconds = interval*60 || book?.step;
-  book?.use(items.filter(i=>i.enabled && i.intervals.includes(interval) &&
+  const seconds = secondsFor(interval) || book?.step;
+  book?.use(items.filter(i=>i.enabled && visibleAt(i,interval) &&
     i.timeframe && i.timeframe!==interval).map(i=>i.timeframe));
   items.forEach((item, index) => {
-    if (!item.enabled || !item.intervals.includes(interval)) return;
+    if (!item.enabled || !visibleAt(item,interval)) return;
     const def = byCode.get(item.code);
     const key = seriesKey(item);
     const tf = item.timeframe;
@@ -39,7 +41,7 @@ export function compute(engine, rows, items, interval, previous, book) {
       cache.get(key) ?? previous?.get(key) ?? engine.indicator(source,def,item.params);
     if (source) cache.set(key, values);
     if (source && source!==rows && !mappings.has(tf)) {
-      mappings.set(tf,engine.align(rows,source,seconds,tf*60,native.confirmed));
+      mappings.set(tf,engine.align(rows,source,seconds,secondsFor(tf),native.confirmed));
     }
     const mapping = mappings.get(tf);
     const ratio = mapping ? seconds/(tf*60) : 1;
@@ -59,7 +61,7 @@ export function compute(engine, rows, items, interval, previous, book) {
   };
 }
 
-function visibleBounds(series, start, end, limit, future = 0) {
+function visibleBounds(series, start, end, limit, future = 0, positive = false) {
   let min = Infinity, max = -Infinity;
   for (const { plots } of series) {
     for (const plot of plots) {
@@ -68,6 +70,7 @@ function visibleBounds(series, start, end, limit, future = 0) {
       const right = plot.mapping ? end+future : Math.min(limit,end + future - plot.shift);
       for (let i = left; i < right; i++) {
         const value = plot.mapping ? valueAt(plot,i,limit) : plot.data[i];
+        if (positive && value<=0) continue;
         if (value < min) min = value;
         if (value > max) max = value;
       }
@@ -95,8 +98,10 @@ function paneScale(study, start, end, limit) {
 // A column corresponds to the same source bar as the reduced OHLC frame.
 export function visibleFrame(chart, plotW, ticks, future) {
   const {rows,start,end,count,limit,studies} = chart;
-  const bounds = visibleBounds(studies.overlays,start,end,limit,future);
-  const frame = chart.engine.frame(rows.subarray(start*6,end*6),bounds,plotW,ticks);
+  const mode = chart.scaleMode || 0;
+  const bounds = visibleBounds(studies.overlays,start,end,limit,future,mode===1);
+  const comparison=compareWindow(chart,bounds);
+  const frame = chart.engine.frame(rows.subarray(start*6,end*6),Float64Array.of(...bounds,mode,comparison.base),plotW,ticks);
   const columns = (frame.length-4)/12;
   const indices = new Int32Array(columns+future);
   const centers = new Float64Array(columns+future);
@@ -111,7 +116,7 @@ export function visibleFrame(chart, plotW, ticks, future) {
   const scales = studies.panes.map(s=>paneScale(s,start,end,limit));
   const hasBars = studies.volumes.some(s => s.plots[0].enabled && !s.plots[0].mapping && !s.state);
   const volMax = Math.max(hasBars ? frame[3] : 0, visibleBounds(studies.volumes,start,end,limit)[1]);
-  return { frame, centers, indices, columns, scales, volMax };
+  return { frame, centers, indices, columns, scales, volMax, ...comparison };
 }
 
 export function formatValue(value, digits = null) {
@@ -134,7 +139,7 @@ function drawStudy(chart, study, y, bottom, fillBand = true) {
         const i = indices[j], prev = indices[j-1];
         const a0 = valueAt(a,prev,limit), a1 = valueAt(a,i,limit);
         const b0 = valueAt(b,prev,limit), b1 = valueAt(b,i,limit);
-        if (!Number.isFinite(a0+a1+b0+b1)) continue;
+        if (!Number.isFinite(a0+a1+b0+b1) || (chart.scaleMode===1 && Math.min(a0,a1,b0,b1)<=0)) continue;
         ctx.fillStyle = (a1>=b1 ? a.color : b.color) + (def.code===19?'37':'15');
         ctx.beginPath();
         ctx.moveTo(centers[j-1],y(a0));
@@ -171,6 +176,7 @@ function drawStudy(chart, study, y, bottom, fillBand = true) {
       const value = valueAt(plot, indices[j], limit);
       if (!Number.isFinite(value)) { began=false; continue; }
       const pos = y(value);
+      if (!Number.isFinite(pos)) { began=false; continue; }
       if (plot.shape==='dots') {
         ctx.moveTo(centers[j]+plot.thickness,pos);
         ctx.arc(centers[j],pos,plot.thickness,0,Math.PI*2);

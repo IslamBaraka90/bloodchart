@@ -44,7 +44,10 @@ pub fn frame(rows: [f64], studies_data: [f64], mut out: [f64], pixels: u32, tick
     let columns = std.num.min(size, pixels.to_u64())
     // The dynamic library passes the visible price bounds of all overlays.
     // The original six-column batch remains available to 0.1 clients.
-    let bounds = studies_data.len() == 2
+    let bounds = studies_data.len() == 2 || studies_data.len() == 4
+    let mode = if studies_data.len() == 4 { studies_data[2] } else { 0.0 }
+    let base = if studies_data.len() == 4 { studies_data[3] } else { 1.0 }
+    if mode < 0.0 || mode > 3.0 || mode.floor() != mode || !base.is_finite() || base <= 0.0 { return 0 }
     if columns == 0 || ticks == 0 || (!bounds && studies_data.len() != size * STUDIES) ||
         out.len() < HEADER + COLUMN * columns { return 0 }
     let scale = Scale { low: rows[3], high: rows[2] }
@@ -80,7 +83,10 @@ pub fn frame(rows: [f64], studies_data: [f64], mut out: [f64], pixels: u32, tick
             out[offset + 6 + k] = value
         }
     }
-    let span = (scale.high - scale.low).max(scale.high * 0.002)
+    scale.high = axis_value(scale.high, mode, base)
+    scale.low = axis_value(scale.low, mode, base)
+    let minimum = if mode == 1.0 { 0.002 } else if mode >= 2.0 { 0.2 } else { scale.high * 0.002 }
+    let span = (scale.high - scale.low).max(minimum)
     let extra = (span - (scale.high - scale.low)) * 0.5
     scale.high += extra + span * 0.085
     scale.low -= extra + span * 0.085
@@ -94,7 +100,7 @@ pub fn frame(rows: [f64], studies_data: [f64], mut out: [f64], pixels: u32, tick
             if k == 5 {
                 if peak > 0.0 { out[offset + k] /= peak }
             } else if k != 8 {
-                out[offset + k] = scale.project(out[offset + k])
+                out[offset + k] = scale.project(axis_value(out[offset + k], mode, base))
             }
         }
     }

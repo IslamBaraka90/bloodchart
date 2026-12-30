@@ -34,9 +34,15 @@ export async function createEngine(bytes) {
         return n;
       });
     },
+    demoMinutes(rows) {
+      return run([rows],rows.length*5,(...args)=>api.bc_demo_minutes(...args) && rows.length*5);
+    },
+    compare(rows,other) {
+      return run([rows,other],rows.length/6,(...args)=>api.bc_compare(...args) && rows.length/6);
+    },
     candles(rows, minutes) {
       return run([rows], rows.length, (...args) => {
-        const n = api.bc_candles(...args, minutes * 60);
+        const n = api.bc_candles(...args, Math.round(minutes * 60));
         if (n < 0) throw new Error('Invalid price, volume or time order at data row ' + (-n) + '.');
         return n * 6;
       });

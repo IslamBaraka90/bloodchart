@@ -1,0 +1,30 @@
+namespace bloodchart
+
+test "comparisons align exact timestamps and leave missing bars empty" {
+    let main = prices([1.0,2.0,3.0,4.0])
+    let other = prices([7.0,8.0])
+    other[0] = 3600.0
+    other[6] = 10800.0
+    let out: Vec<f64> = Vec.filled(4, 0.0)
+    assert compare_closes(main,other,mut out)
+    assert out[0].is_nan() && out[1] == 7.0 && out[2].is_nan() && out[3] == 8.0
+}
+
+test "relative axes use a common base and log maps ratios to equal distances" {
+    assert axis_value(65.0,0.0,50.0) == 65.0
+    assert axis_value(75.0,2.0,50.0) == 50.0
+    assert axis_value(75.0,3.0,50.0) == 150.0
+    let a = axis_value(100.0,1.0,1.0)
+    let b = axis_value(200.0,1.0,1.0)
+    let c = axis_value(400.0,1.0,1.0)
+    assert (a + c - b * 2.0).abs() < 1.0e-12
+}
+
+test "subdividing synthetic candles retains their OHLC and volume" {
+    let rows: Vec<f64> = [300.0,10.0,15.0,9.0,14.0,100.0,600.0,14.0,18.0,9.0,11.0,20.0]
+    let small: Vec<f64> = Vec.filled(60,0.0)
+    let grouped: Vec<f64> = Vec.filled(60,0.0)
+    assert demo_minutes(rows,mut small)
+    assert candles(small,mut grouped,300) == 2
+    for i in 0..rows.len() { assert grouped[i] == rows[i] }
+}

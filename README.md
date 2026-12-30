@@ -13,11 +13,18 @@ Open the [live demo](https://islambaraka90.github.io/bloodchart/) in a modern br
 For offline use, download `BloodChart.html` and open it directly. The file includes the app and the compiled engine.
 
 1. Select **BTCUSD** or press `/` to search the twelve supported USD crypto pairs. Use **+** in the watchlist to change which pairs appear.
-2. Choose an interval from five minutes to one week. Scroll to zoom around the pointer, drag to pan, and press `Home` to restore the view.
+2. Pick a standard interval or press `C` for a custom interval. Scroll to zoom around the pointer, drag to pan, and press `Home` to restore the view.
 3. Press `I` or choose **Indicators** to search the [56 built-in indicators](docs/indicators.md) by name or abbreviation. Click a name to add it, or use the sliders to configure it first. Switch between candles, line and area with the chart style control.
 4. Select a drawing tool and drag or click twice. The magnet snaps to candle prices. Press `T` for a trend line, `H` for a price level, `M` to measure a move or `Esc` to cancel.
 5. Choose **Replay** to hide recent bars. Use the arrow keys to step backward or forward. The recent candles, series summary and CSV export stop at the replay position.
 6. Use the camera for a PNG or the data menu for a CSV. The CSV includes every loaded bar up to the replay position, including bars outside the viewport.
+
+## Compare markets and save your chart
+
+1. Press `B` or use the plus beside the symbol. Pick up to four other markets, choose their line colors and select **Apply**. The comparison strip shows relative returns from the first visible candle all symbols share. Move the crosshair to inspect an earlier return. Missing candles leave gaps. Comparisons work with Demo and Kraken.
+2. Use the scale control below the chart to switch between **Linear**, **Logarithmic**, **Percentage** and **Indexed to 100**. Percentage and index values rebase when you pan or zoom. On price scales, each comparison line starts at the main symbol’s base price. Hover over its return for the original price.
+3. Press `C` to try 7 minutes, 45 minutes, 2 hours or another interval up to 4 weeks. The picker remembers eight custom choices. A CSV can use seconds when its spacing permits. Demo synthesizes one-minute bars for intervals that need them, using the last 180 days. Kraken groups data from a compatible exchange interval. Available history limits the choices.
+4. Press `W` or select **Layouts** to save a named view in this browser. Open, update, rename or delete it later. A layout stores the symbol, data source, interval, scale, viewport, chart style, drawings, studies, comparison lines and watchlist. **Previous layout** restores the view you just left. Alerts remain independent.
 
 ## Set up indicators
 
@@ -51,7 +58,7 @@ Crossings require a transition from at or below to above a target, or the revers
 
 Kraken returns a limited history for each interval. The last candle can still change. The watchlist shows the percentage change since the UTC day open, with day statistics refreshed approximately once a minute. If the socket disconnects the app retries with increasing delays, falls back to periodic snapshots and repairs chart history on reconnect. If snapshots also fail, **Stale** indicates that the last data is being retained. Live monitoring requires an active socket.
 
-Watchlists and demo or Kraken drawings use browser storage when available. Drawings are separate for each source, market and interval. CSV data and its drawings stay in memory. Reloading starts the demo. There is no account, order submission or brokerage connection.
+Watchlists and demo or Kraken drawings use browser storage when available. Drawings are separate for each source, market and interval. A saved CSV layout keeps its drawings and file identity in this browser. Import the same file again before opening it. CSV prices stay in memory. Reloading starts the demo. There is no account, order submission or brokerage connection.
 
 ### CSV format
 
@@ -103,6 +110,8 @@ npm run test:browser
 | [timeframes.blood](engine/timeframes.blood) and [frames.js](web/frames.js) | Align confirmed values across intervals and fetch separate Kraken histories. |
 | [stream.js](web/stream.js) and [alerts.js](web/alerts.js) | Manage WebSocket subscriptions, reconnects, alert evaluation and notification history. |
 | [templates.js](web/templates.js) | Saves and restores named copies of indicator stacks. |
+| [layouts.js](web/layouts.js) and [intervals.js](web/intervals.js) | Manage saved workspaces, recent intervals and data source limits. |
+| [workspace.blood](engine/workspace.blood), [scales.js](web/scales.js) and [compare.js](web/compare.js) | Match candles by UTC time, transform price coordinates and draw comparison lines. |
 | [indicator.blood](engine/indicator.blood) | Dispatches the 56 studies to [averages](engine/averages.blood), [trend](engine/trend.blood), [momentum](engine/momentum.blood) and [volume](engine/volume.blood) calculations. |
 | [series.blood](engine/series.blood) and [studies.blood](engine/studies.blood) | Implement rolling windows, smoothing, variance and the original batch interface. |
 | [chart.blood](engine/chart.blood) | Calculates price scales, tick spacing, quote summaries and the screen coordinates of price and indicator series. Dense views preserve the highest high, lowest low and total volume in each pixel column. |

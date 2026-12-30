@@ -1,0 +1,59 @@
+namespace bloodchart
+
+/// Time-join close prices without carrying a stale quote across a missing bar.
+/// Both inputs are ascending, validated, same-interval OHLCV series.
+@export("bc_compare")
+pub fn compare_closes(primary: [f64], other: [f64], mut out: [f64]) -> bool {
+    if primary.len() == 0 || primary.len() % WIDTH != 0 || other.len() % WIDTH != 0 ||
+        out.len() != primary.len() / WIDTH { return false }
+    let cursor: u64 = 0
+    for i in 0..out.len() {
+        let time = primary[i * WIDTH]
+        while cursor < other.len() && other[cursor] < time { cursor += WIDTH }
+        out[i] = if cursor < other.len() && other[cursor] == time { other[cursor + 4] }
+            else { std.f64.NAN }
+    }
+    true
+}
+
+/// Generate a consistent minute path for a *synthetic demo* bar only.
+/// Recombining the five sub-bars recovers the original OHLCV.
+@export("bc_demo_minutes")
+pub fn demo_minutes(rows: [f64], mut out: [f64]) -> bool {
+    if rows.len() % WIDTH != 0 || out.len() != 5 * rows.len() { return false }
+    for n in 0..rows.len() / WIDTH {
+        let k = n * WIDTH
+        let open = rows[k + 1]
+        let high = rows[k + 2]
+        let low = rows[k + 3]
+        let close = rows[k + 4]
+        let first = if close >= open { low } else { high }
+        let last = if close >= open { high } else { low }
+        let prior = open
+        for m in 0..5 {
+            let pos = (n * 5 + m) * WIDTH
+            let next = match m {
+                0 => (open + first) / 2.0
+                1 => first
+                2 => (low + high) / 2.0
+                3 => last
+                _ => close
+            }
+            out[pos] = rows[k] + m.to_f64() * 60.0
+            out[pos + 1] = prior
+            out[pos + 2] = prior.max(next)
+            out[pos + 3] = prior.min(next)
+            out[pos + 4] = next
+            out[pos + 5] = rows[k + 5] / 5.0
+            prior = next
+        }
+    }
+    true
+}
+
+priv fn axis_value(price: f64, mode: f64, base: f64) -> f64 {
+    if mode == 1.0 { return if price > 0.0 { price.ln() } else { std.f64.NAN } }
+    if mode == 2.0 { return (price / base - 1.0) * 100.0 }
+    if mode == 3.0 { return price / base * 100.0 }
+    price
+}

@@ -41,6 +41,18 @@ export class KrakenFeed {
     this.closed=true;
     this.release();
   }
+  compare(list) {
+    if (this.socket?.readyState!==1) return;
+    const before=this.others || [];
+    for (const [method,pairs] of [['unsubscribe',before.filter(v=>!list.includes(v))],
+      ['subscribe',list.filter(v=>!before.includes(v))]]) {
+      if (!pairs.length) continue;
+      const params={channel:'ohlc',symbol:pairs,interval:this.interval};
+      if (method==='subscribe') params.snapshot=true;
+      this.socket.send(JSON.stringify({method,params,req_id:3}));
+    }
+    this.others=list;
+  }
   release() {
     clearTimeout(this.timer);
     clearInterval(this.watchdog);
@@ -74,6 +86,8 @@ export class KrakenFeed {
       const send=(params,req_id)=>socket.send(JSON.stringify({method:'subscribe',params,req_id}));
       send({channel:'ohlc',interval:this.interval,symbol:[this.symbol],snapshot:true},1);
       send({channel:'ticker',symbol:[...symbols.keys()],snapshot:true},2);
+      this.others=[];
+      this.compare(this.handlers.symbols());
     };
     socket.onclose=socket.onerror=()=>{ if (current()) this.retry(); };
     socket.onmessage=async event=>{
@@ -96,6 +110,11 @@ export class KrakenFeed {
         return;
       }
       if (message.channel!=='ohlc' || !['snapshot','update'].includes(message.type)) return;
+      for (const packet of message.data) {
+        if (!this.others?.includes(packet.symbol)) continue;
+        const bar=candleFrom(packet,packet.symbol,this.interval);
+        if (bar) this.handlers.extra(symbols.get(packet.symbol),bar);
+      }
       const bars=message.data.map(x=>candleFrom(x,this.symbol,this.interval)).filter(Boolean);
       if (!bars.length) return;
       if (ready) {

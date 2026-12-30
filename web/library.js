@@ -1,3 +1,4 @@
+import { intervalName, validInterval } from './intervals.js';
 // The stable numeric codes and plot order correspond to engine/indicator.blood.
 const blue = '#659cff', amber = '#f5ab46', teal = '#24c6a1', red = '#ff6076', violet = '#b28afa', cyan = '#65cbd8';
 const sources = ['Close', 'Open', 'High', 'Low', 'HL2', 'HLC3', 'OHLC4'];
@@ -108,7 +109,7 @@ export const byCode = new Map(catalog.map(def => [def.code, def]));
 export function defaults(code) {
   const def = byCode.get(code);
   return {
-    code, enabled: true, timeframe: 0,
+    code, enabled: true, timeframe: 0, custom:true,
     params: Object.fromEntries(def.fields.map(f => [f.key, f.value])),
     plots: def.plots.map(p => ({ enabled:true, color:p.color, thickness:1.6 })),
     levels: [...(def.levels ?? [])], fill: Boolean(def.fill), negative: red,
@@ -119,7 +120,7 @@ export function defaults(code) {
 export function validate(item) {
   const def = byCode.get(item?.code);
   if (!def || !item.params || !Array.isArray(item.plots) || item.plots.length !== def.plots.length) return 'Unsupported study.';
-  if (![0,5,15,60,240,1440,10080].includes(item.timeframe ?? 0)) return 'Check the calculation timeframe.';
+  if ((item.timeframe ?? 0)!==0 && !validInterval(item.timeframe)) return 'Check the calculation timeframe.';
   for (const f of def.fields) {
     const v = item.params[f.key];
     if (!Number.isFinite(v) || (f.options ? !Number.isInteger(v) || v < f.first || v >= f.first + f.options.length
@@ -136,13 +137,13 @@ export function validate(item) {
       item.plots.some(p => !color(p?.color) || !Number.isFinite(p.thickness) || p.thickness<.5 || p.thickness>5)) {
     return 'Keep at least one plot visible and select a valid style.';
   }
-  if (!Array.isArray(item.intervals) || !item.intervals.length) return 'Select at least one interval.';
+  if (!Array.isArray(item.intervals) || (!item.intervals.length && item.custom===false)) return 'Select at least one interval.';
   return '';
 }
 
 export const caption = item => {
   const def = byCode.get(item.code);
   const values = def.fields.filter(f => !f.options && !['extra'].includes(f.key)).map(f => item.params[f.key]);
-  const tf = {5:'5m',15:'15m',60:'1h',240:'4h',1440:'1D',10080:'1W'}[item.timeframe];
+  const tf = item.timeframe ? intervalName(item.timeframe) : '';
   return [def.short,...values].join(' ') + (tf ? ' · '+tf : '');
 };

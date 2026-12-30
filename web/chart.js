@@ -1,4 +1,5 @@
 import { compute, visibleFrame, paintStudies, formatValue } from './plots.js';
+import { forward, inverse, paintComparison } from './scales.js';
 const bg = '#0e1117', grid = '#202630', muted = '#94a0b3', up = '#19b997', down = '#fa5366';
 export const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 export const money = (n, digits) => Number.isFinite(n)
@@ -6,10 +7,10 @@ export const money = (n, digits) => Number.isFinite(n)
 export const compact = n => n.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 const crisp = n => Math.floor(n) + .5;
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-export function dateLabel(seconds, full = false, intraday = true) {
+export function dateLabel(seconds, full = false, intraday = true, precise = false) {
   const date = new Date(seconds * 1000);
   const day = date.getUTCDate() + ' ' + months[date.getUTCMonth()];
-  const hour = date.toISOString().slice(11, 16);
+  const hour = date.toISOString().slice(11, precise || seconds%60!==0 ? 19 : 16);
   if (full) return day + ' ' + date.getUTCFullYear() + '  ' + hour;
   return intraday && hour !== '00:00' ? hour : day;
 }
@@ -21,6 +22,8 @@ export class Chart {
     this.engine = engine;
     this.events = events;
     this.style = 'candles';
+    this.scaleMode = 0;
+    this.comparisons = [];
     this.tool = 'cross';
     this.hidden = this.snap = false;
     this.marks = [];
@@ -137,7 +140,8 @@ export class Chart {
     const future = shift ? Math.min(shift,Math.floor((w-plotW)*count/plotW)) : 0;
     const ticks = Math.max(2, Math.floor(priceH / (mobile ? 42 : 48)));
     const a = start * 6, b = end * 6;
-    const key = [start, end, this.limit, plotW, ticks, future].join('/');
+    const mode=this.scaleMode;
+    const key = [start, end, this.limit, plotW, ticks, future,mode].join('/');
     if (this.key !== key || this.previous !== studies) {
       this.projection = visibleFrame(this, plotW, ticks, future);
       this.key = key;
@@ -147,10 +151,13 @@ export class Chart {
     const [low, high, step] = f;
     const x = i => (i - start + .5) * plotW / count;
     const py = value => top + priceH * value;
-    const y = price => py((high - price) / (high - low));
-    const priceAt = pos => high - (high - low) * (pos - top) / priceH;
+    const base=this.projection.base;
+    const axisY = value => py((high-value)/(high-low));
+    const y = price => axisY(forward(price,mode,base));
+    const axisAt = pos => high - (high-low)*(pos-top)/priceH;
+    const priceAt = pos => inverse(axisAt(pos),mode,base);
     const index = pos => clamp(start + Math.floor(pos / plotW * count), start, end - 1);
-    this.view = { w, plotW, priceAt, x, y, index, bottom, divider };
+    this.view = { w, plotW, priceAt, x, y, index, bottom, divider,base };
     const p = this.cursor;
     const hover = p && !this.drag && p.x >= 0 && p.x < w && p.y >= 0 && p.y < bottom;
     const selected = hover ? index(p.x) : end - 1;
@@ -159,12 +166,16 @@ export class Chart {
     c.fillStyle = muted;
     c.textAlign = 'left';
     const last = rows[b - 2];
-    const digits = Math.min(14, Math.max(coin.digits, Math.ceil(-Math.log10(step)) + (step < 1 ? 1 : 0)));
-    for (let i = Math.ceil(priceAt(divider - 14) / step); i <= Math.floor(priceAt(12) / step); i++) {
-      const value = i * step, pos = crisp(y(value));
+    const digits = mode===1 ? coin.digits : Math.min(14,Math.max(mode>=2?2:coin.digits,Math.ceil(-Math.log10(step))+(step<1?1:0)));
+    const display = (price,tick=false) => {
+      const value = mode>=2 ? forward(price,mode,base) : price;
+      return money(value,tick || mode>=2 ? digits : coin.digits)+(mode===2?'%':'');
+    };
+    for (let i = Math.ceil(axisAt(divider - 14) / step); i <= Math.floor(axisAt(12) / step); i++) {
+      const value = i * step, pos = crisp(axisY(value));
       this.stroke(0, pos, w, pos, grid);
       if (hover && Math.abs(p.y - pos) < 18) continue;
-      if (end !== this.limit || Math.abs(y(last) - pos) > 17) c.fillText(money(value, digits), w + 9, pos);
+      if (end !== this.limit || Math.abs(y(last) - pos) > 17) c.fillText(display(inverse(value,mode,base),true), w+8,pos,axis-11);
     }
     const maxTicks = Math.max(1, Math.floor(plotW / (mobile ? 68 : 89)));
     const rough = count / maxTicks;
@@ -181,7 +192,7 @@ export class Chart {
       const day = Math.floor(rows[i * 6] / 86400);
       const differentDay = day !== previousDay;
       c.fillStyle = differentDay ? '#c2cbd8' : muted;
-      c.fillText(dateLabel(rows[i * 6], false, intraday && !differentDay), pos, bottom + 15);
+      c.fillText(dateLabel(rows[i * 6], false, intraday && !differentDay,this.interval<1), pos, bottom + 15);
       previousDay = day;
     }
     this.stroke(w + .5, 0, w + .5, bottom, '#292f39');
@@ -225,21 +236,22 @@ export class Chart {
     };
     if (this.style !== 'candles') path(4, '#6b9fff', py, 2, this.style === 'area');
     const panes = paintStudies(this, {axis, volume, paneHeight, hover, cursor:p});
+    paintComparison(this);
 
     const positions=[];
     for (const level of this.events.alertLevels()) {
       const pos=crisp(y(level));
-      if (pos<12 || pos>divider-12) continue;
+      if (!Number.isFinite(pos) || pos<12 || pos>divider-12) continue;
       this.stroke(0,pos,w,pos,'#edb455',1,[7,5]);
       if ((end===this.limit && Math.abs(y(last)-pos)<21) || (hover && Math.abs(p.y-pos)<21) ||
           positions.some(v=>Math.abs(v-pos)<21)) continue;
-      this.tag(money(level,coin.digits),w,pos,axis,'#edb455','#14181f');
+      this.tag(display(level),w,pos,axis,'#edb455','#14181f');
       positions.push(pos);
     }
     if (end === this.limit) {
       const color = last >= rows[b - 5] ? up : down;
       this.stroke(0, crisp(y(last)), w, crisp(y(last)), color, 1, [3, 4]);
-      this.tag(money(last, coin.digits), w, y(last), axis, color, '#071415');
+      this.tag(display(last), w, y(last), axis, color, '#071415');
     }
     c.save();
     c.beginPath();
@@ -254,9 +266,9 @@ export class Chart {
       this.stroke(pos, 0, pos, bottom, '#9199aa', 1, [4, 4]);
       this.stroke(0, crisp(p.y), w, crisp(p.y), '#9199aa', 1, [4, 4]);
       const pane = panes.findLast(pane => p.y >= pane.top);
-      const label = pane ? formatValue(pane.invert(p.y)) : money(priceAt(p.y), coin.digits);
+      const label = pane ? formatValue(pane.invert(p.y)) : display(priceAt(p.y));
       this.tag(label, w, p.y, axis, '#414a5a');
-      this.tag(dateLabel(rows[selected * 6], true), cursorLeft, bottom + 14, 132, '#414a5a');
+      this.tag(dateLabel(rows[selected * 6], true,true,this.interval<1), cursorLeft, bottom + 14, 132, '#414a5a');
     }
     this.events.legend(selected, panes);
   }
@@ -285,6 +297,7 @@ export class Chart {
     const ia = find(a.time), ib = find(b.time);
     if (ia >= this.limit || ib >= this.limit) return;
     const l = x(ia), r = x(ib), u = y(a.price), v = y(b.price);
+    if (!Number.isFinite(u+v)) return;
     const color = '#77a6ff';
     if (tool === 'horizontal') return this.stroke(0, u, w, u, color, 1.5);
     if (tool === 'trend') this.stroke(l, u, r, v, color, 2);

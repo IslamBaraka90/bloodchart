@@ -12,6 +12,7 @@
   <header>
     <div class="brand"><img src="mark.svg" alt=""><b>BloodChart</b></div>
     <button id="symbol" title="Find a symbol (/)"></button>
+    <button id="compare" aria-label="Compare symbols" title="Compare symbols (B)"></button>
     <div class="divider"></div>
     <div id="intervals" role="group" aria-label="Chart interval"></div>
     <button id="intervalMenu" aria-label="Choose interval"></button>
@@ -31,6 +32,7 @@
   <main>
     <nav aria-label="Drawing tools" id="tools"></nav>
     <section id="workspace" aria-label="Chart workspace">
+      <div id="compareStrip" hidden></div>
       <div id="stage">
         <canvas id="plot" aria-label="Interactive price and volume chart" tabindex="0"></canvas>
         <div id="legend">
@@ -48,6 +50,8 @@
         <div id="ranges" role="group" aria-label="Time range"></div>
         <div class="space"></div>
         <time id="clock"></time>
+        <button id="scaleMode" aria-label="Price scale" title="Price scale"></button>
+        <button id="layouts" aria-label="Chart layouts" title="Chart layouts (W)"></button>
         <button id="fit" title="Restore chart view (Home)">Reset</button>
       </footer>
     </section>

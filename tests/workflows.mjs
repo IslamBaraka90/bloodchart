@@ -22,6 +22,8 @@ export async function workflows(browser,origin) {
   const day=Math.floor(at/86400)*86400;
   const requests=[];
   let socket,subscriptions=0,offset=0;
+  const comparisonMessages=[];
+  const customAt=Math.floor(at/2700)*2700;
   const bar=(time,close,volume=3)=>({
     symbol:'BTC/USD',interval:60,interval_begin:new Date(time*1000).toISOString(),
     open:100,high:Math.max(100,close),low:Math.min(100,close),close,volume
@@ -33,7 +35,7 @@ export async function workflows(browser,origin) {
     const result={};
     if (interval) {
       requests.push(interval);
-      const current=interval===1440?day:at+offset;
+      const current=interval===1440?day:interval===15?customAt:at+offset;
       result.XXBTZUSD=Array.from({length:192},(_,i)=>{
         const v=interval===1440?110+Math.sin(i)*10:100;
         return [current+(i-191)*interval*60,v,v,v,v,v,1,1];
@@ -47,10 +49,13 @@ export async function workflows(browser,origin) {
   await p.routeWebSocket('wss://ws.kraken.com/v2',ws=>{
     socket=ws;
     ws.onMessage(data=>{
-      const {params}=JSON.parse(data);
+      const {params,method,req_id}=JSON.parse(data);
       if (params.channel==='ohlc') {
+        if (req_id===3) comparisonMessages.push([method,params.symbol,params.interval]);
+        if (method==='unsubscribe') return;
         subscriptions++;
-        send(bar(at+offset,100),'snapshot');
+        const snapshot=bar(params.interval===15?customAt:at+offset,100);
+        send({...snapshot,interval:params.interval,symbol:params.symbol[0]},'snapshot');
       } else if (params.channel==='ticker') {
         ws.send(JSON.stringify({channel:'ticker',type:'update',data:[{symbol:'ETH/USD',last:11}]}));
       }
@@ -157,6 +162,32 @@ export async function workflows(browser,origin) {
   assert.equal((await events()).length,3);
   send(bar(at+offset,104,10));
   await count(4);
+  await p.keyboard.press('c');
+  await click('[data-preset="45"]');
+  await p.waitForFunction(()=>document.querySelector('#ticker').innerText.includes('45m'));
+  await live();
+  assert.ok(requests.includes(15));
+  await p.keyboard.press('b');
+  await click('[data-compare=ETH]');await click('#applyCompare');
+  await p.waitForFunction(()=>document.querySelector('#compare-ETH')?.textContent==='+0.00%');
+  assert.deepEqual(comparisonMessages,[['subscribe',['ETH/USD'],15]]);
+  const push15=(symbol,t,v)=>send({...bar(customAt+t,v,7),symbol,interval:15});
+  push15('ETH/USD',0,125);
+  push15('BTC/USD',0,105);
+  await p.waitForFunction(()=>document.querySelector('#compare-ETH').textContent==='+25.00%' &&
+    document.querySelector('#primaryReturn').textContent==='+5.00%');
+  push15('BTC/USD',900,110);
+  push15('ETH/USD',900,115);
+  await p.waitForFunction(()=>document.querySelector('#compare-ETH').textContent==='+15.00%' &&
+    document.querySelector('#primaryReturn').textContent==='+10.00%');
+  await click('[data-remove-pair=ETH]');
+  assert.ok(await p.isHidden('#compareStrip'));
+  await p.waitForFunction(()=>document.querySelector('#scaleMode')?.innerText!=='%');
+  assert.deepEqual(comparisonMessages.at(-1),['unsubscribe',['ETH/USD'],15]);
+  assert.equal((await events()).length,4);
+  await p.locator('#intervals').getByRole('button',{name:'1h',exact:true}).click();
+  await p.waitForFunction(()=>document.querySelector('#ticker').innerText.includes('1h'));
+  await live();
   await click('#source');
   await p.locator('#menu button').filter({hasText:'Demo data'}).click();
   await rule('RSI 14 · 1D','above',-1,'once','Simulated RSI');
@@ -186,6 +217,6 @@ export async function workflows(browser,origin) {
   assert.equal((await read('rules')).length,4);
   assert.equal((await events()).length,5);
   assert.deepEqual(errors,[]);
-  console.log('Passed alert rules and history, live updates, bar close, reconnect, replay isolation, templates and timeframe persistence');
+  console.log('Passed alert rules and history, live custom bars, comparison subscriptions, bar close, reconnect, replay isolation, templates and timeframe persistence');
   await p.close();
 }

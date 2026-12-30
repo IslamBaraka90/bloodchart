@@ -7,6 +7,9 @@ import { compute, valueAt, visibleFrame } from '../web/plots.js';
 import { FrameBook } from '../web/frames.js';
 import { candleFrom, mergeBar } from '../web/stream.js';
 import { AlertBook, matches, sample, sources } from '../web/alerts.js';
+import { forward, inverse, compareWindow } from '../web/scales.js';
+import { demoBars, intervalName, restriction, krakenStep, visibleAt } from '../web/intervals.js';
+import { aggregatePeriod } from '../web/data.js';
 import { parseCSV, coins, demoQuotes, intervals } from '../web/data.js';
 
 const bytes = await readFile(new URL('../web/engine.wasm', import.meta.url));
@@ -311,4 +314,74 @@ test('a bar-close crossing waits for a delayed native confirmation and fires exa
   alerts.observe(false,1440);
   alerts.observe(false,1440);
   assert.deepEqual(events,[rows[(5*24-1)*6]]);
+});
+
+test('custom intervals respect the source and never double-count streamed volume',()=>{
+  assert.equal(krakenStep(7),1);
+  assert.equal(krakenStep(45),15);
+  assert.equal(krakenStep(120),60);
+  assert.equal(krakenStep(20160),1440);
+  assert.equal(intervalName(120),'2h');
+  assert.equal(intervalName(0.5),'30s');
+  assert.equal(intervalName(20160),'2W');
+  assert.equal(restriction(45,'kraken'),'');
+  assert.ok(restriction(0.5,'demo'));
+  assert.ok(restriction(7,'csv',{shortest:300}));
+  assert.equal(restriction(0.5,'csv',{shortest:10}),'');
+  assert.ok(restriction(0,'demo'));
+  assert.ok(restriction(60000,'demo'));
+  assert.ok(visibleAt(defaults(2),7));
+  assert.ok(!visibleAt({...defaults(2),custom:false},7));
+  const base=Float64Array.of(0,5,8,5,7,3,900,7,9,6,8,4,1800,8,10,6,6,5);
+  assert.deepEqual([...aggregatePeriod(engine,base,15,45)],[0,5,10,5,6,12]);
+  const replaced=mergeBar(base,Float64Array.of(1800,8,11,6,10,7),15);
+  assert.deepEqual([...aggregatePeriod(engine,replaced,15,45)],[0,5,11,5,10,14]);
+  const rolled=mergeBar(replaced,Float64Array.of(2700,10,12,7,11,6),15);
+  assert.equal(aggregatePeriod(engine,rolled,15,45).length,12);
+});
+
+test('synthetic minute paths reproduce demo OHLCV before regrouping to seven minutes',()=>{
+  const raw=engine.demo(coins[0],500);
+  const fine=demoBars(engine,raw,1);
+  const back=engine.candles(fine,5);
+  assert.equal(back.length,raw.length);
+  for (let i=0;i<back.length;i++) assert.ok(Math.abs(back[i]-raw[i])<=Math.abs(raw[i])*1e-12);
+  assert.deepEqual(demoBars(engine,raw,7),engine.candles(fine,7));
+});
+
+test('all scale projections invert accurately and agree with the Blood candle geometry',()=>{
+  const rows=engine.demo(coins[0],32);
+  for (const mode of [0,1,2,3]) {
+    const base=rows[4];
+    const f=engine.frame(rows,Float64Array.of(Infinity,-Infinity,mode,base),40,6);
+    assert.ok(f[1]>f[0] && f[2]>0);
+    for (let i=0;i<32;i++) for (let k=1;k<=4;k++) {
+      const price=rows[i*6+k];
+      const at=forward(price,mode,base);
+      const project=(f[1]-at)/(f[1]-f[0]);
+      assert.ok(Math.abs(project-f[4+i*12+k])<1e-10);
+      assert.ok(Math.abs(inverse(at,mode,base)-price)<1e-8);
+    }
+  }
+  for (const mode of [1,2,3]) {
+    assert.ok(engine.frame(rows.subarray(0,6),Float64Array.of(Infinity,-Infinity,mode,rows[4]),1,3)[2]>0);
+  }
+});
+
+test('comparison bases follow the first shared bar and respect missing or replay-hidden data',()=>{
+  const bars=(...pairs)=>Float64Array.from(pairs.flatMap(([t,x])=>[t,x,x,x,x,0]));
+  const primary=bars([60,120],[120,100],[180,110],[240,105]);
+  const other=bars([120,2],[240,4]);
+  const chart={rows:primary,start:0,end:4,comparisons:[{rows:other}],engine};
+  const bounds=Float64Array.of(Infinity,-Infinity);
+  const a=compareWindow(chart,bounds);
+  assert.equal(a.first,1);
+  assert.equal(a.base,100);
+  assert.equal(a.overlays[0].multiplier,50);
+  assert.deepEqual([...a.overlays[0].closes],[NaN,2,NaN,4]);
+  assert.deepEqual([...bounds],[100,200]);
+  chart.end=1;
+  assert.equal(compareWindow(chart,bounds).overlays.length,0);
+  chart.start=2;chart.end=4;
+  assert.equal(compareWindow(chart,bounds).base,105);
 });

@@ -1,4 +1,5 @@
 import { historyFor } from './data.js';
+import { demoBars, restriction, secondsFor } from './intervals.js';
 
 // One book belongs to a single loaded market. Reuse native bars across studies,
 // and discard late responses after a source change. Kraken's last bar is open.
@@ -19,13 +20,16 @@ export class FrameBook {
     return Boolean(entry?.rows && !entry.state && time < entry.confirmed+minutes*60);
   }
   get(minutes) {
-    const seconds = minutes*60;
+    const seconds = secondsFor(minutes);
     if (!this.series.has(minutes)) {
       if (this.raw) {
-        if (seconds < this.step || seconds % this.step) return {state:'Unavailable for CSV'};
-        const rows = this.engine.candles(this.raw,minutes);
+        const csv=this.asset.id==='CSV';
+        if ((csv || this.step!==300) && (seconds < this.step || seconds % this.step)) return {state:'Unavailable for CSV'};
+        if (!csv && minutes<1) return {state:'CSV only'};
+        const rows = csv ? this.engine.candles(this.raw,minutes) : demoBars(this.engine,this.raw,minutes);
         this.series.set(minutes,{rows, confirmed:this.raw.at(-6)+this.step});
       } else {
+        if (restriction(minutes,'kraken')) return {state:'Unavailable'};
         this.series.set(minutes,{state:'Loading…'});
         this.load(minutes);
       }

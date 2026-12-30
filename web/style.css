@@ -391,3 +391,55 @@ kbd { border: 1px solid #3b4556; border-radius: 4px; font: inherit; font-size: 1
   header button svg { width:17px; }
   .managementTabs button, .manager .manageFoot button { font-size:11px; }
 }
+
+/* Interval controls, chart layouts and price comparisons */
+#intervalMenu { display:flex; min-width:24px; padding:0 5px; gap:3px; }
+.intervalLabel { display:none; }
+#compare { color:#a7b9d4; padding:0 4px; min-width:26px; }
+#compare[aria-pressed=true] { color:#91b5ff; }
+#scaleMode, #layouts { color:#b0bfda; gap:4px; }
+#scaleMode[aria-pressed=true] { color:#91b5ff; }
+#scaleMode { margin-left:7px; }
+#compareStrip {
+  height:36px; flex:none; display:flex; align-items:center; gap:14px; overflow-x:auto;
+  scrollbar-width:thin; padding:0 14px; border-bottom:1px solid var(--line); background:#121721; white-space:nowrap;
+}
+#compareStrip strong, #compareStrip div { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:500; }
+#compareStrip b { font-weight:600; color:#9abcff; }
+#compareStrip i { width:10px; height:3px; border-radius:2px; }
+#compareStrip button { min-width:18px; height:21px; padding:0; color:var(--muted); }
+#compareStrip small { color:var(--muted); margin-left:auto; }
+.pairChoice { display:flex; gap:8px; margin:4px 0; align-items:center; }
+.pairChoice button { flex:1; min-width:0; height:40px; gap:9px; }
+.pairChoice input[type=color] { width:32px; height:30px; padding:1px 3px; }
+.quickPicks { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; }
+.quickPicks button, .recentIntervals div { background:#242d3b; }
+.quickPicks button:hover,.recentIntervals button:hover { background:#344968; }
+.recentIntervals { display:flex; flex-wrap:wrap; gap:6px; }
+.recentIntervals h3 { width:100%; }
+.recentIntervals div { display:flex; border-radius:6px; }
+.recentIntervals button:last-child { padding:0 4px; min-width:24px; color:var(--muted); }
+.manager .warning { color:#ff987c; }
+#menu { max-height:75dvh; overflow:auto; scrollbar-width:thin; }
+@media(max-width:1390px) { .toolLabel { display:none; } }
+@media(max-width:1290px) { header .wide { display:none; } }
+@media(max-width:1070px) { .intervalLabel { display:inline; } }
+@media(max-width:720px) { .layoutLabel { display:none; } }
+@media(max-width:650px) {
+  #compareStrip { padding:0 8px; gap:10px; }
+  #ranges { overflow-x:auto; scrollbar-width:none; min-width:0; }
+  footer button { flex:none; }
+  #scaleMode { padding:0 4px; margin-left:2px; }
+  #scaleMode svg { display:none; }
+  #compare { min-width:20px; padding:0; }
+  #intervalMenu { padding:0 2px; font-size:12px; }
+  #intervalMenu svg { width:11px; }
+  .quickPicks { grid-template-columns:repeat(4,1fr); }
+}
+@media(max-width:435px) { .brand { display:none; } }
+@media(max-width:375px) {
+  header button, #source { min-width:21px; padding:0 2px; }
+  #symbol { padding:0 3px; }
+  #intervalMenu svg { display:none; }
+  .customLabel { max-width:44px; overflow:hidden; text-overflow:ellipsis; }
+}
