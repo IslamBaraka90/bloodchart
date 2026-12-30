@@ -6,7 +6,8 @@ For a two-average comparison, duplicate the default EMA in **On chart**. Change 
 
 - **Inputs** apply independently to each copy. Where offered, Source can be Close, Open, High, Low, HL2, HLC3 or OHLC4. The last three average the indicated prices on each bar.
 - **Style** controls visible plots, colors, line or dot widths, histogram colors, reference levels and shading where applicable. Keep at least one plot enabled. **Reset defaults** restores the entire instance when you apply.
-- **Visibility** filters by chart interval, including Raw for imported candles. Calculations use the current chart's bars. Settings, visibility and favorites persist in the current browser when local storage is available.
+- **Timeframe** in Inputs defaults to Chart. Select a fixed interval to calculate that indicator on its own bars. On a different chart interval the last closed value carries forward until the next calculation bar closes. When sampling a shorter interval, each chart bar displays its last available completed sample. On a matching chart interval the current candle updates live.
+- **Visibility** filters by chart interval, including Raw for imported candles. Settings, visibility and favorites persist in the current browser when local storage is available. Save multiple named configurations with the layers button or `L`.
 - **On the chart**, move the crosshair to inspect values. The chevron next to the ticker folds price indicator labels. Scroll the workspace vertically to reach additional panes. Hold Ctrl or Command while scrolling to zoom when the chart is taller than the window.
 
 The 56 built-ins draw 87 series in total. The tables give initial values from the [catalog](../web/library.js). For DMI, searching for ADX opens the same indicator. You can hide +DI and −DI on the Style tab to view ADX alone.
@@ -95,6 +96,8 @@ The 56 built-ins draw 87 series in total. The tables give initial values from th
 ## Calculation notes
 
 - Missing values stay blank until the required history exists. A dash indicates that no enabled plot has a value for the selected bar. A longer period may require more history than the feed provides.
+- Demo and CSV timeframes are aggregated from the original bars. CSV uses the shortest observed timestamp gap as its base spacing. Finer and incompatible choices are disabled. Kraken supplies a separate history for each requested interval. Shorter intervals may cover only the recent part of a long chart. A loading or stale label identifies outstanding or failed requests.
+- Press `A` to add a price or indicator alert. Lagging plots such as the shifted Ichimoku close cannot be evaluated at the newest bar. See [alert behavior](../README.md#alert-behavior) for scope, frequency and replay details.
 - EMA and Wilder's RMA start with a full arithmetic mean. RSI uses Wilder smoothing and returns 50 for flat prices. ATR uses the first bar's high minus low for the initial true range. MACD and PPO accept independent EMA or SMA smoothing for the oscillator and signal.
 - Bollinger deviation is the population standard deviation. Standard BB, BBW and %B can use SMA, EMA, RMA, WMA or VWMA for the basis. A zero-width channel leaves %B undefined.
 - VWAP defaults to HLC3 and resets at midnight UTC. Its weekly option starts on Monday UTC. The third option accumulates all loaded candles. A session with zero volume has no VWAP. OBV and PVT start at zero.

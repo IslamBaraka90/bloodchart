@@ -1,0 +1,22 @@
+namespace bloodchart
+
+/// Map each displayed bar to the latest *completed* calculation bar.
+/// Both series are sorted OHLCV. Missing periods do not create phantom bars.
+/// For live data the caller supplies a ceiling at the last confirmed close.
+@export("bc_align")
+pub fn align_bars(chart: [f64], series: [f64], mut out: [f64], chart_seconds: u32,
+    series_seconds: u32, confirmed: f64) -> bool {
+    if chart.len() == 0 || series.len() == 0 || chart.len() % WIDTH != 0 ||
+        series.len() % WIDTH != 0 || chart.len() / WIDTH != out.len() ||
+        chart_seconds == 0 || series_seconds == 0 || !confirmed.is_finite() { return false }
+    let cursor: u64 = 0
+    let count = series.len() / WIDTH
+    for i in 0..out.len() {
+        let close = (chart[i * WIDTH] + chart_seconds.to_f64()).min(confirmed)
+        while cursor < count && series[cursor * WIDTH] + series_seconds.to_f64() <= close {
+            cursor += 1
+        }
+        out[i] = cursor.to_f64() - 1.0
+    }
+    true
+}

@@ -30,23 +30,35 @@ export class Chart {
     this.bind();
   }
 
-  load(rows, coin, items, marks, preserve = false, interval = 0) {
+  load(rows, coin, items, marks, preserve = false, interval = 0, frames = null) {
     const old = this.total;
     const behind = old - this.end;
     this.coin = coin;
     this.rows = rows;
     this.total = this.limit = rows.length / 6;
     this.interval = interval;
-    this.studies = compute(this.engine, rows, items, interval);
+    this.frames = frames;
+    this.studies = compute(this.engine, rows, items, interval, null, frames);
     this.marks = marks;
     this.redo = [];
     this.cursor = this.anchor = this.drag = null;
     if (preserve && old) this.window(this.count, this.limit - behind);
     else this.reset();
   }
-  study(items) {
-    this.studies = compute(this.engine, this.rows, items, this.interval, this.studies.cache);
+  study(items, invalidate = false) {
+    this.studies = compute(this.engine, this.rows, items, this.interval, invalidate ? null : this.studies.cache, this.frames);
     this.paint();
+  }
+  tick(rows, items) {
+    const previousStart = this.rows[this.start*6];
+    const follow = this.end === this.limit;
+    this.rows = rows;
+    this.total = this.limit = rows.length/6;
+    this.study(items, true);
+    let start = Math.min(this.start,this.total-1);
+    while (start>0 && rows[start*6]>previousStart) start--;
+    while (start+1<this.total && rows[start*6]<previousStart) start++;
+    this.window(this.count, follow ? this.total : start+this.count);
   }
   reset() {
     this.window(Math.max(36, Math.round((this.canvas.clientWidth - 90) / 7.8)), this.limit);
@@ -120,7 +132,7 @@ export class Chart {
     const labels = this.collapsed ? 0 : studies.overlays.length + studies.volumes.length;
     const top = Math.min(divider * .34, (mobile ? 54 : 36) + Math.min(labels,5)*22);
     const priceH = divider - top - volume - 6;
-    const shift = Math.max(0, ...studies.overlays.map(s=>s.def.code===19 ? s.item.params.d : 0));
+    const shift = Math.max(0, ...studies.overlays.map(s=>s.future));
     const plotW = Math.max(1, Math.floor(w * (end === this.limit ? Math.min(.958, Math.max(.60,count/(count+shift+1))) : 1)));
     const future = shift ? Math.min(shift,Math.floor((w-plotW)*count/plotW)) : 0;
     const ticks = Math.max(2, Math.floor(priceH / (mobile ? 42 : 48)));
@@ -214,6 +226,16 @@ export class Chart {
     if (this.style !== 'candles') path(4, '#6b9fff', py, 2, this.style === 'area');
     const panes = paintStudies(this, {axis, volume, paneHeight, hover, cursor:p});
 
+    const positions=[];
+    for (const level of this.events.alertLevels()) {
+      const pos=crisp(y(level));
+      if (pos<12 || pos>divider-12) continue;
+      this.stroke(0,pos,w,pos,'#edb455',1,[7,5]);
+      if ((end===this.limit && Math.abs(y(last)-pos)<21) || (hover && Math.abs(p.y-pos)<21) ||
+          positions.some(v=>Math.abs(v-pos)<21)) continue;
+      this.tag(money(level,coin.digits),w,pos,axis,'#edb455','#14181f');
+      positions.push(pos);
+    }
     if (end === this.limit) {
       const color = last >= rows[b - 5] ? up : down;
       this.stroke(0, crisp(y(last)), w, crisp(y(last)), color, 1, [3, 4]);

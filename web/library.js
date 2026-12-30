@@ -108,7 +108,7 @@ export const byCode = new Map(catalog.map(def => [def.code, def]));
 export function defaults(code) {
   const def = byCode.get(code);
   return {
-    code, enabled: true,
+    code, enabled: true, timeframe: 0,
     params: Object.fromEntries(def.fields.map(f => [f.key, f.value])),
     plots: def.plots.map(p => ({ enabled:true, color:p.color, thickness:1.6 })),
     levels: [...(def.levels ?? [])], fill: Boolean(def.fill), negative: red,
@@ -119,6 +119,7 @@ export function defaults(code) {
 export function validate(item) {
   const def = byCode.get(item?.code);
   if (!def || !item.params || !Array.isArray(item.plots) || item.plots.length !== def.plots.length) return 'Unsupported study.';
+  if (![0,5,15,60,240,1440,10080].includes(item.timeframe ?? 0)) return 'Check the calculation timeframe.';
   for (const f of def.fields) {
     const v = item.params[f.key];
     if (!Number.isFinite(v) || (f.options ? !Number.isInteger(v) || v < f.first || v >= f.first + f.options.length
@@ -142,5 +143,6 @@ export function validate(item) {
 export const caption = item => {
   const def = byCode.get(item.code);
   const values = def.fields.filter(f => !f.options && !['extra'].includes(f.key)).map(f => item.params[f.key]);
-  return [def.short,...values].join(' ');
+  const tf = {5:'5m',15:'15m',60:'1h',240:'4h',1440:'1D',10080:'1W'}[item.timeframe];
+  return [def.short,...values].join(' ') + (tf ? ' · '+tf : '');
 };

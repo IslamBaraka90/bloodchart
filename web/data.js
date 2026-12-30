@@ -35,15 +35,16 @@ async function kraken(path) {
   return result;
 }
 
-export async function market(engine, coin, minutes) {
-  const [history, tickers] = await Promise.all([
-    kraken(`OHLC?pair=${coin.pair}&interval=${minutes}`),
-    kraken('Ticker?pair=' + coins.map(c => c.pair).join(','))
-  ]);
+export async function historyFor(engine, coin, minutes) {
+  const history = await kraken(`OHLC?pair=${coin.pair}&interval=${minutes}`);
   const bars = Object.values(history).find(Array.isArray);
   if (!bars?.length) throw new Error('No candles returned.');
-  const rows = engine.candles(Float64Array.from(
+  return engine.candles(Float64Array.from(
     bars.flatMap(([time, o, h, l, c, , volume]) => [time, o, h, l, c, volume])), 0);
+}
+
+export async function quotesFor(engine) {
+  const tickers = await kraken('Ticker?pair=' + coins.map(c => c.pair).join(','));
   const quotes = {};
   for (const c of coins) {
     const t = tickers[c.key];
@@ -51,6 +52,11 @@ export async function market(engine, coin, minutes) {
     const stats = engine.summary(Float64Array.of(0, t.o, t.h[0], t.l[0], t.c[0], t.v[0]));
     if (stats.every(Number.isFinite)) quotes[c.id] = { stats };
   }
+  return quotes;
+}
+
+export async function market(engine, coin, minutes) {
+  const [rows,quotes] = await Promise.all([historyFor(engine,coin,minutes), quotesFor(engine)]);
   if (!quotes[coin.id]) throw new Error('No quote returned.');
   return { rows, quotes };
 }

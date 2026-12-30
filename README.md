@@ -27,15 +27,29 @@ Click a chart label to edit **Inputs**, **Style** and **Visibility**. Use **On c
 
 [![Indicator library with the momentum category selected](docs/indicators.png)](docs/indicators.md)
 
+## Try the local monitoring features
+
+1. Choose **Demo → Kraken · Live stream**. A green dot indicates a live connection. Switch symbols or intervals to change the subscription. **Replay** pauses the feed and exiting replay refreshes history before returning to live monitoring.
+2. Open an indicator's settings. In **Inputs → Timeframe**, choose **1D** on an hourly chart to calculate the indicator on daily candles. Each copy has its own timeframe. **Visibility** independently controls when that copy appears.
+3. Press `L` or select the layers icon in **Indicators**. Save a named template or apply a built-in setup. Templates keep order, hidden studies, duplicate copies, colors, plot settings and calculation timeframes. They leave symbols, chart intervals, alerts and drawings alone. **Undo last apply** restores the previous indicator setup during this session.
+4. Press `A` and choose **Create**. Compare price or an enabled indicator plot with a threshold or another plot. Right-click on the price chart to set a threshold, or use the bell on a study label. Active price thresholds appear as dashed gold lines within the visible price range.
+5. For an offline test, in Demo set **Price → Above → 1** and **Only once**. Enter Replay and advance one candle. Open **Alerts → History** to check the event. Replay rules are separate from live rules.
+
+### Alert behavior
+
+Alerts run in the open tab on the matching symbol, source and chart interval. Leaving the chart, closing or suspending the tab, or losing the stream can interrupt monitoring. Keep the matching indicator and its plot visible. If the inputs change, restore the original settings or edit the alert. The latest 100 events are stored locally. Browser notifications are optional and require permission. The in-app history works without them.
+
+Crossings require a transition from at or below to above a target, or the reverse. Above and Below test the current relationship. **Only once** pauses after a match. **Once per bar** suppresses repeated matches on the same candle. **On bar close** compares completed candles when the next candle arrives. Replay evaluates completed bars on forward steps. Reconnecting establishes a fresh baseline and skips events missed during an outage.
+
 ## Choose a data source
 
 | Source | Behavior |
 | --- | --- |
 | **Demo** | The default uses two years of deterministic synthetic five-minute bars ending September 30, 2026 UTC. These prices are fictional. |
-| **Kraken** | Your browser requests [candles](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) and [tickers](https://docs.kraken.com/api-reference/market-data/get-ticker-information) directly from Kraken. No account or key is required. The app polls about once a minute while the tab is visible and replay is off. |
+| **Kraken** | The browser loads [OHLC history](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) and receives live [candles](https://docs.kraken.com/api/docs/websocket-v2/ohlc/) and [tickers](https://docs.kraken.com/api/docs/websocket-v2/ticker/) over Kraken's public WebSocket. No account or key is required. |
 | **Import CSV** | Local numeric OHLCV data. Open the **Demo** menu and choose **Import CSV**. No upload is involved. |
 
-Kraken returns up to 720 candles per request. The last one can still change. Quotes and bars are separate snapshots and can differ slightly. The watchlist shows the percentage change since the UTC day open. If a refresh fails the chart keeps the previous data and displays **Stale**. Availability depends on network access and the exchange.
+Kraken returns a limited history for each interval. The last candle can still change. The watchlist shows the percentage change since the UTC day open, with day statistics refreshed approximately once a minute. If the socket disconnects the app retries with increasing delays, falls back to periodic snapshots and repairs chart history on reconnect. If snapshots also fail, **Stale** indicates that the last data is being retained. Live monitoring requires an active socket.
 
 Watchlists and demo or Kraken drawings use browser storage when available. Drawings are separate for each source, market and interval. CSV data and its drawings stay in memory. Reloading starts the demo. There is no account, order submission or brokerage connection.
 
@@ -86,6 +100,9 @@ npm run test:browser
 | File | Responsibility |
 | --- | --- |
 | [market.blood](engine/market.blood) | Generates the demo, validates OHLCV and aggregates UTC candles. |
+| [timeframes.blood](engine/timeframes.blood) and [frames.js](web/frames.js) | Align confirmed values across intervals and fetch separate Kraken histories. |
+| [stream.js](web/stream.js) and [alerts.js](web/alerts.js) | Manage WebSocket subscriptions, reconnects, alert evaluation and notification history. |
+| [templates.js](web/templates.js) | Saves and restores named copies of indicator stacks. |
 | [indicator.blood](engine/indicator.blood) | Dispatches the 56 studies to [averages](engine/averages.blood), [trend](engine/trend.blood), [momentum](engine/momentum.blood) and [volume](engine/volume.blood) calculations. |
 | [series.blood](engine/series.blood) and [studies.blood](engine/studies.blood) | Implement rolling windows, smoothing, variance and the original batch interface. |
 | [chart.blood](engine/chart.blood) | Calculates price scales, tick spacing, quote summaries and the screen coordinates of price and indicator series. Dense views preserve the highest high, lowest low and total volume in each pixel column. |

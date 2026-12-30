@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { server } from '../scripts/serve.mjs';
 import { catalog, defaults } from '../web/library.js';
+import { workflows } from './workflows.mjs';
 
 const browser = await chromium.launch();
 const errors = [];
@@ -10,6 +11,7 @@ try {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
+  await workflows(browser,origin);
   const p = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   p.setDefaultTimeout(6500);
   p.on('pageerror', e => errors.push(e.message));
@@ -123,7 +125,7 @@ try {
     await p.fill('#studySearch',def.name);
     assert.equal(await p.locator('#studyList .studyRow').first().getAttribute('data-code'),String(def.code),def.name);
     await p.locator('#studyList .studyRow').first().locator('[data-action=configure]').evaluate(el=>el.click());
-    assert.equal(await p.locator('#Inputs .param').count(),def.fields.length,def.name);
+    assert.equal(await p.locator('#Inputs .param').count(),def.fields.length+1,def.name);
     assert.equal(await p.locator('#Style [name^=show]').count(),def.plots.length,def.name);
     await p.locator('#studyForm').evaluate(form=>form.requestSubmit());
     const instance = (await saved()).at(-1);
@@ -197,6 +199,17 @@ try {
   await click('#done');
   await p.waitForSelector('#paneLabels [title="Stochastic RSI settings"]');
   assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click('#studies');
+  await click('[data-action=templates]');
+  await p.locator('.rowTitle').filter({hasText:'daily RSI'}).click();
+  await p.waitForFunction(()=>document.querySelector('#paneLabels').innerText.includes('1D'));
+  await click('#alerts'); await click('#newAlert');
+  await p.selectOption('#alertForm [name=op]','above');
+  await p.fill('#alertForm [name=level]','0');
+  await click('#alertForm .apply');
+  await click('#replay'); await click('#next');
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('bloodchart.events'))?.length===1);
+  await click('#exit');
   await click('#intervalMenu');
   await button('#menu', '1D').click();
   assert.match(await label('#ticker'), /1D/);

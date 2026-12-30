@@ -333,3 +333,61 @@ kbd { border: 1px solid #3b4556; border-radius: 4px; font: inherit; font-size: 1
   .options { padding:13px; }
   #plot { touch-action:pan-y; }
 }
+
+/* Monitoring, templates and calculation intervals */
+#frameInfo { display: block; color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+#alerts { position:relative; }
+#alerts.fired { color:#fbc476; background:#513b1b73; }
+#alertCount:empty { display:none; }
+#alertCount { border-radius:5px; background:#283852; color:#acc8ff; font-size:11px; padding:1px 5px; }
+.feedState { color:#ffc479; font-size:11px; }
+#source[data-stream=Live] .feedState { color:var(--positive); }
+#source[data-stream=Stale] .feedState { color:var(--negative); }
+#modal:has(.manager) { width:min(490px,95vw); padding:18px; border-radius:13px; background:#171c25; }
+#modal:has(.manager) .head h2 { margin:0; font-size:19px; }
+.manager { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.manager label { display:flex; flex-direction:column; gap:6px; color:#c7d0df; font-weight:500; }
+.manager input, .manager select {
+  font:inherit; background:#10151d; color:var(--fg); border:1px solid #394454; padding:0 10px;
+  min-width:0; width:100%; height:36px; border-radius:6px; margin:0;
+}
+.manager input::placeholder { color:var(--muted); }
+.manager p, .manager small { color:#a3afc3; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+.manager p { padding:2px 0; }
+.manager h3 {
+  margin:14px 0 5px; text-transform:uppercase; font-size:11px; font-weight:600; letter-spacing:.75px; color:var(--muted);
+}
+.manager h3:first-child { margin-top:0; }
+.managementTabs, .manageFoot, .savedRow { display:flex; align-items:center; gap:4px; }
+.managementTabs { padding-bottom:12px; border-bottom:1px solid #303744; }
+.manageFoot { padding-top:12px; border-top:1px solid #303744; }
+.manageFoot button { font-size:12px; }
+.savedList { max-height:min(45dvh,360px); overflow-y:auto; scrollbar-width:thin; }
+.savedRow, .logEvent { min-height:56px; padding:7px 0; border-bottom:1px solid #2c333f; }
+.logEvent, .rowTitle { display:flex; flex-direction:column; align-items:flex-start; gap:3px; text-align:left; }
+.logEvent strong { overflow-wrap:anywhere; }
+.rowTitle { min-width:0; flex:1; height:auto; padding:6px; white-space:normal; overflow-wrap:anywhere; }
+.rowTitle strong { font-weight:600; }
+.savedRow button:not(.rowTitle) { padding:0 6px; color:#acc5f4; }
+.savedRow button:hover { background:#263347; }
+.twoCols { display:grid; gap:12px; grid-template-columns:1fr 1fr; }
+.twoCols label { min-width:0; }
+#ruleError { color:#ff8f99; }
+#ruleError:empty { display:none; }
+@media (max-width:1340px) { .toolLabel { display:none; } }
+@media (max-width:1280px) { .feedState { display:none; } }
+@media (max-width:760px) { #alertCount { display:none; } }
+@media (max-width:520px) {
+  #templates { display:none; }
+  .managementTabs button, .manager .apply { padding:0 9px; font-size:12px; }
+  #modal:has(.manager) { padding:13px; }
+  .manager .manageFoot button { padding:0 5px; }
+  .manager .savedRow { gap:0; }
+  .manager .savedRow button:not(.rowTitle) { min-width:27px; padding:0 4px; }
+  .savedList { max-height:40dvh; }
+}
+@media (max-width:360px) {
+  header button, #source { padding:0 3px; }
+  header button svg { width:17px; }
+  .managementTabs button, .manager .manageFoot button { font-size:11px; }
+}

@@ -41,6 +41,11 @@ export async function createEngine(bytes) {
         return n * 6;
       });
     },
+    align(rows, series, chartSeconds, seriesSeconds, confirmed) {
+      const count = rows.length / 6;
+      return run([rows, series], count, (...args) =>
+        api.bc_align(...args, chartSeconds, seriesSeconds, confirmed) && count);
+    },
     studies(rows, periods) {
       const { ema, sma, rsi, bands, vwap } = periods;
       return run([rows], rows.length, (...args) =>

@@ -4,6 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { createEngine } from '../web/engine.js';
 import { catalog, byCode, defaults, validate } from '../web/library.js';
 import { compute, valueAt, visibleFrame } from '../web/plots.js';
+import { FrameBook } from '../web/frames.js';
+import { candleFrom, mergeBar } from '../web/stream.js';
+import { AlertBook, matches, sample, sources } from '../web/alerts.js';
 import { parseCSV, coins, demoQuotes, intervals } from '../web/data.js';
 
 const bytes = await readFile(new URL('../web/engine.wasm', import.meta.url));
@@ -168,4 +171,144 @@ test('custom averages change the intended series, with independent signal smooth
   const atr = lastRanges.reduce((v,x)=>v+x,0)/14;
   assert.ok(Math.abs(run(40,{b:2})[0].at(-1)-atr)<1e-8);
   assert.ok(Math.abs(run(41,{b:2})[0].at(-1)-100*atr/rows.at(-2))<1e-8);
+});
+
+test('multi-timeframe studies agree with native calculations without revealing unfinished bars', () => {
+  const raw=engine.demo(coins[0],288*120);
+  const hourly=engine.candles(raw,60);
+  const book=new FrameBook(engine,coins[0],raw,300,()=>{});
+  const daily=engine.candles(raw,1440);
+  const item=defaults(21);
+  item.timeframe=1440;
+  const items=[item,defaults(21)];
+  const result=compute(engine,hourly,items,60,null,book);
+  assert.equal(result.cache.size,2);
+  const plot=result.active[0].plots[0];
+  const expected=engine.indicator(daily,byCode.get(21),item.params)[0];
+  for (let i=0;i<hourly.length/6;i++) {
+    const closed=Math.floor((i+1)/24)-1;
+    assert.equal(valueAt(plot,i,i+1),closed<0?NaN:expected[closed]);
+  }
+  const cut=50*24+13;
+  const prefix=raw.slice(0,cut*12*6);
+  const early=compute(engine,engine.candles(prefix,60),items,60,null,
+    new FrameBook(engine,coins[0],prefix,300,()=>{}));
+  assert.equal(valueAt(early.active[0].plots[0],cut-1,cut),valueAt(plot,cut-1,cut));
+  item.timeframe=15;
+  const lower=compute(engine,hourly,[item],60,null,book).active[0].plots[0];
+  const lowRSI=engine.indicator(engine.candles(raw,15),byCode.get(21),item.params)[0];
+  assert.equal(valueAt(lower,85,86),lowRSI[86*4-1]);
+  const csvBook=new FrameBook(engine,coins[0],hourly,3600,()=>{});
+  assert.match(compute(engine,hourly,[item],0,null,csvBook).active[0].state,/Unavailable/);
+});
+
+test('all multi-timeframe studies including displaced plots obey the replay cutoff', () => {
+  const raw=engine.demo(coins[0],288*8), base=engine.candles(raw,5);
+  const cut=1447, prefix=raw.slice(0,cut*6);
+  const items=catalog.map(d=>({...defaults(d.code),timeframe:60}));
+  const calc=rows=>compute(engine,rows,items,5,null,new FrameBook(engine,coins[0],rows,300,()=>{}));
+  const all=calc(base), early=calc(prefix);
+  for (const [k,study] of all.active.entries()) {
+    for (const [p,plot] of study.plots.entries()) {
+      for (const i of [14,762,cut-365,cut-130,cut-2,cut-1]) {
+        assert.equal(valueAt(plot,i,cut),valueAt(early.active[k].plots[p],i,cut),study.label);
+      }
+    }
+  }
+  assert.ok(Number.isNaN(valueAt(all.active[18].plots[4],cut-3,cut)));
+  assert.ok(Number.isNaN(valueAt(all.active[18].plots[0],cut,cut)));
+  assert.ok(Number.isFinite(valueAt(all.active[18].plots[2],cut,cut)));
+});
+
+test('remote native histories deduplicate, protect the open candle and drop obsolete responses',async()=>{
+  let complete,calls=0,updates=0;
+  const fetcher=()=>new Promise(resolve=>{ calls++; complete=resolve; });
+  const raw=engine.demo(coins[0],288*40);
+  const higher=engine.candles(raw,1440);
+  const book=new FrameBook(engine,coins[0],null,300,()=>updates++,fetcher);
+  book.use([1440]);
+  assert.equal(book.get(1440).state,'Loading…');
+  book.get(1440); book.refresh(true);
+  assert.equal(calls,1);
+  complete(higher);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(updates,1);
+  assert.equal(book.get(1440).confirmed,higher.at(-6));
+  const item={...defaults(21),timeframe:1440};
+  const plot=compute(engine,raw,[item],5,null,book).active[0].plots[0];
+  assert.equal(plot.mapping.at(-1),higher.length/6-2);
+  book.refresh(true);
+  book.close(); complete(higher);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(updates,1);
+});
+
+test('Kraken cumulative updates replace in place, append once, reject older or malformed bars and detect gaps',()=>{
+  const tick={symbol:'BTC/USD',interval:5,interval_begin:'2026-01-01T00:00:00Z',
+    open:10,high:15,low:9,close:12,volume:3};
+  const parse=packet=>candleFrom(packet,'BTC/USD',5);
+  const before=parse(tick);
+  for (const change of [{symbol:'ETH/USD'},{interval:15},{volume:-1},{high:4},{interval_begin:'bad'},{close:NaN}]) {
+    assert.equal(parse({...tick,...change}),null);
+  }
+  const updated=mergeBar(before,parse({...tick,volume:5,close:14}),5);
+  assert.equal(updated.length,6);
+  assert.equal(updated[5],5);
+  assert.equal(updated[4],14);
+  assert.equal(mergeBar(updated,before,5),updated);
+  const next=parse({...tick,interval_begin:'2026-01-01T00:05:00Z'});
+  const combined=mergeBar(updated,next,5);
+  assert.equal(combined.length,12);
+  assert.equal(mergeBar(combined,next,5),combined);
+  assert.equal(mergeBar(combined,before,5),combined);
+  assert.equal(mergeBar(combined,parse({...tick,interval_begin:'2026-01-01T00:15:00Z'}),5),null);
+});
+
+test('alert crossing and threshold rules handle equality, missing values and indicator pairs',()=>{
+  assert.ok(matches('up',0,1));
+  assert.ok(matches('down',1,-1));
+  assert.ok(matches('cross',-1,1));
+  assert.ok(matches('above',NaN,1));
+  assert.ok(matches('below',0,-1));
+  for (const op of ['cross','up','down','above','below']) {
+    assert.ok(!matches(op,-1,0));
+    assert.ok(!matches(op,1,NaN));
+  }
+  assert.ok(!matches('cross',NaN,1));
+  assert.ok(!matches('up',1,2));
+  const rows=engine.demo(coins[0],250);
+  const studies=compute(engine,rows,[defaults(2),defaults(1)],60);
+  const fields=sources({rows,studies});
+  const [price,left,right]=fields.keys();
+  assert.equal(price,'price');
+  assert.ok(Number.isNaN(sample({left,right},fields,12)));
+  assert.equal(sample({left,right},fields,240),studies.active[0].plots[0].data[240]-studies.active[1].plots[0].data[240]);
+});
+
+test('a bar-close crossing waits for a delayed native confirmation and fires exactly once',()=>{
+  const raw=engine.demo(coins[0],288*8), rows=engine.candles(raw,60);
+  const book=new FrameBook(engine,coins[0],null,300,()=>{});
+  const daily=engine.candles(raw,1440);
+  const item={...defaults(1),timeframe:1440,params:{n:2,source:0}};
+  const entry={rows:daily,confirmed:daily[4*6]};
+  book.series.set(1440,entry);
+  const chart={rows,coin:coins[0],limit:5*24+1,interval:60,frames:book};
+  chart.studies=compute(engine,rows,[item],60,null,book);
+  const plot=chart.studies.active[0].plots[0].data;
+  const level=(plot[3]+plot[4])/2;
+  const left=chart.studies.active[0].key+'#0';
+  const events=[];
+  const rule={id:'daily',enabled:true,scope:'test',mode:'close',left,op:'cross',right:'number',level};
+  const alerts=Object.assign(Object.create(AlertBook.prototype),{
+    rules:[rule],pendingClose:new Set(),last:new Map(),saveRules:()=>{},
+    context:()=>({chart,scope:'test',simulation:false}),fire:(text,bar)=>events.push(bar)
+  });
+  alerts.observe(true);
+  assert.deepEqual(events,[]);
+  assert.ok(alerts.pendingClose.has('daily'));
+  entry.confirmed=daily[5*6];
+  chart.studies=compute(engine,rows,[item],60,null,book);
+  alerts.observe(false,1440);
+  alerts.observe(false,1440);
+  assert.deepEqual(events,[rows[(5*24-1)*6]]);
 });

@@ -11,10 +11,11 @@ const glyph = (action, image, title, extra = '') =>
 const check = flag => flag ? 'checked' : '';
 
 export class StudyPanel {
-  constructor(read, save, update) {
+  constructor(read, save, update, timeframes = () => Object.keys(labels).map(Number)) {
     this.el = $('library');
     this.save = save;
     this.update = update;
+    this.timeframes = timeframes;
     const stored = read('studies.v2', null);
     this.items = Array.isArray(stored) && stored.every(item => !validate(item)) ? stored : initial();
     const stars = read('starred', []);
@@ -47,7 +48,7 @@ export class StudyPanel {
     const el = this.el;
     el.className = 'browser';
     el.innerHTML = `<div class="libHead"><h2 id="libraryTitle">Indicators</h2><span class="counter">${catalog.length} built-in</span>
-      <div class="space"></div>${glyph('close','close','Close')}</div>
+      <div class="space"></div>${glyph('templates','layers','Indicator templates')}${glyph('close','close','Close')}</div>
       <label class="find">${icon('search',19)}<input id="studySearch" type="search" placeholder="Search by name or abbreviation" autocomplete="off" aria-label="Search indicators"></label>
       <div class="libBody"><div id="categories"></div>
       <div class="libMain"><div class="libSub" id="studyCount"></div><div id="studyList"></div></div></div>
@@ -59,6 +60,7 @@ export class StudyPanel {
     search.focus();
     const list = $('studyList');
     el.querySelector('[data-action=close]').onclick = $('done').onclick = () => el.close();
+    el.querySelector('[data-action=templates]').onclick = () => { el.close(); $('templates').click(); };
     this.listMessage = '';
     this.list();
     list.scrollTop = scroll;
@@ -187,8 +189,12 @@ export class StudyPanel {
       <div class="tabs">${['Inputs','Style','Visibility'].map(tab =>
         `<button data-tab="${tab}" aria-pressed="${tab==='Inputs'}">${tab}</button>`).join('')}</div>
       <form id="studyForm" novalidate>
-      <div class="options" id="Inputs">${def.fields.map(field).join('')}
-        <p>${def.pane ? 'Drawn in its own pane.' : 'Drawn on the price chart.'} ${def.code===12?'Anchors use UTC.':def.code===19?'Displacement is measured in bars.':'Lengths use chart bars.'}</p></div>
+      <div class="options" id="Inputs"><label class="param">Timeframe<select name="timeframe">
+        <option value="0">Chart</option>${Object.entries(labels).filter(([v])=>v!=='0').map(([v,t])=>
+          `<option value="${v}" ${item.timeframe===Number(v)?'selected':''} ${this.timeframes().includes(Number(v))?'':'disabled'}>${t}</option>`).join('')}
+        </select></label>
+        <small id="frameInfo"></small>${def.fields.map(field).join('')}
+        <p>${def.pane ? 'Drawn in its own pane.' : 'Drawn on the price chart.'} ${def.code===12?'Anchors use UTC.':def.code===19?'Displacement uses the selected timeframe.':''}</p></div>
       <div class="options" id="Style" hidden>${style}
         ${def.fill ? `<div class="param"><label><input type="checkbox" name="fill" ${check(item.fill)}>Shade between lines</label></div>` : ''}${levels}</div>
       <div class="options" id="Visibility" hidden><p>Show this study on the selected chart intervals.</p><div class="visGrid">${visibility}</div></div>
@@ -211,6 +217,12 @@ export class StudyPanel {
       }
     };
     const form = $('studyForm');
+    const timeframe = form.elements.timeframe;
+    timeframe.onchange = () => {
+      $('frameInfo').textContent = timeframe.value==='0' ? 'Follows the chart interval.' :
+        'Uses closed '+labels[timeframe.value]+' bars on other chart intervals. Visibility is set separately.';
+    };
+    timeframe.onchange();
     form.onsubmit = event => {
       event.preventDefault();
       const fail = message => {
@@ -224,6 +236,7 @@ export class StudyPanel {
         return fail(field.validationMessage);
       }
       const data = new FormData(form);
+      item.timeframe = Number(timeframe.value);
       for (const f of def.fields) item.params[f.key] = Number(data.get(f.key));
       item.plots.forEach((plot,k) => {
         plot.enabled = data.has('show'+k);

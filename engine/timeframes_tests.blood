@@ -1,0 +1,23 @@
+namespace bloodchart
+
+test "a longer timeframe first appears at its close, then carries over" {
+    let base = prices([10.0, 12.0, 14.0, 16.0, 19.0, 25.0])
+    let higher = prices([14.0, 25.0])
+    higher[6] = 10800.0
+    let out: Vec<f64> = Vec.filled(6, 0.0)
+    assert align_bars(base, higher, mut out, 3600, 10800, 21600.0)
+    assert out[0] == -1.0 && out[1] == -1.0 && out[2] == 0.0
+    assert out[3] == 0.0 && out[4] == 0.0 && out[5] == 1.0
+    assert align_bars(base, higher, mut out, 3600, 10800, 21599.0)
+    assert out[5] == 0.0
+}
+
+test "lower timeframes sample the last confirmed bar even across missing periods" {
+    let lower = prices([10.0, 12.0, 14.0, 16.0, 19.0])
+    let base = prices([14.0, 19.0])
+    base[6] = 10800.0
+    let out: Vec<f64> = Vec.filled(2, 0.0)
+    assert align_bars(base, lower, mut out, 10800, 3600, 21600.0)
+    assert out[0] == 2.0 && out[1] == 4.0
+    assert !align_bars(base, lower, mut out, 0, 3600, 21600.0)
+}

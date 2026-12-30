@@ -3,25 +3,54 @@ import { byCode, caption } from './library.js';
 // The plotted bar and the observation's timestamp can differ for Ichimoku.
 // Bound the input index as well as the display index during replay.
 export function valueAt(plot, index, limit) {
+  if (index>=limit && plot.shift<=0) return NaN;
+  if (plot.mapping) {
+    const last = plot.mapping[limit-1];
+    if (last == null || last < 0 || index < 0) return NaN;
+    // Project from the actual native close, including the elapsed part of
+    // the current bucket. Never use timestamps from a hidden replay bar.
+    const native = index < limit ? plot.mapping[index] : last +
+      Math.floor((plot.bars[(limit-1)*6] + (index-limit+2)*plot.seconds -
+        plot.nativeBars[last*6])/plot.nativeSeconds)-1;
+    const source = native-plot.shift;
+    return native >= 0 && source >= 0 && source <= last ? plot.data[source] : NaN;
+  }
   const i = index - plot.shift;
   return i >= 0 && i < limit ? plot.data[i] : NaN;
 }
 
-export function compute(engine, rows, items, interval, previous) {
+export const seriesKey = item => [item.code,item.timeframe || 0,JSON.stringify(item.params)].join(':');
+
+export function compute(engine, rows, items, interval, previous, book) {
   const cache = new Map();
+  const mappings = new Map();
   const active = [];
+  const seconds = interval*60 || book?.step;
+  book?.use(items.filter(i=>i.enabled && i.intervals.includes(interval) &&
+    i.timeframe && i.timeframe!==interval).map(i=>i.timeframe));
   items.forEach((item, index) => {
     if (!item.enabled || !item.intervals.includes(interval)) return;
     const def = byCode.get(item.code);
-    const key = item.code + ':' + JSON.stringify(item.params);
-    const values = cache.get(key) ?? previous?.get(key) ?? engine.indicator(rows, def, item.params);
-    cache.set(key, values);
+    const key = seriesKey(item);
+    const tf = item.timeframe;
+    const native = tf && tf!==interval ? book?.get(tf) : {rows};
+    const source = native?.rows;
+    const values = !source ? def.plots.map(()=>new Float64Array(0)) :
+      cache.get(key) ?? previous?.get(key) ?? engine.indicator(source,def,item.params);
+    if (source) cache.set(key, values);
+    if (source && source!==rows && !mappings.has(tf)) {
+      mappings.set(tf,engine.align(rows,source,seconds,tf*60,native.confirmed));
+    }
+    const mapping = mappings.get(tf);
+    const ratio = mapping ? seconds/(tf*60) : 1;
     const shift = item.params.d || 0;
     const plots = def.plots.map((plot,k) => ({
-      ...plot, ...item.plots[k], data:values[k],
+      ...plot, ...item.plots[k], data:values[k], mapping, bars:rows, nativeBars:source, seconds, nativeSeconds:tf*60,
       shift: def.code===19 ? [0,0,shift,shift,-shift][k] : 0
     }));
-    active.push({ item, def, plots, index, label:caption(item) });
+    const future = def.code===19 ? Math.ceil(shift/ratio) : 0;
+    const state = native?.state || (!source?'Unavailable':'');
+    active.push({ item, def, plots, index, key, future, state, label:caption(item)+(state?' · '+state:'') });
   });
   return {
     cache, active, panes: active.filter(s=>s.def.pane),
@@ -35,10 +64,10 @@ function visibleBounds(series, start, end, limit, future = 0) {
   for (const { plots } of series) {
     for (const plot of plots) {
       if (!plot.enabled) continue;
-      const left = Math.max(0,start - plot.shift);
-      const right = Math.min(limit,end + future - plot.shift);
+      const left = plot.mapping ? start : Math.max(0,start - plot.shift);
+      const right = plot.mapping ? end+future : Math.min(limit,end + future - plot.shift);
       for (let i = left; i < right; i++) {
-        const value = plot.data[i];
+        const value = plot.mapping ? valueAt(plot,i,limit) : plot.data[i];
         if (value < min) min = value;
         if (value > max) max = value;
       }
@@ -80,7 +109,7 @@ export function visibleFrame(chart, plotW, ticks, future) {
     centers[columns+j] = plotW + (j+.5)*plotW/count;
   }
   const scales = studies.panes.map(s=>paneScale(s,start,end,limit));
-  const hasBars = studies.volumes.some(s => s.plots[0].enabled);
+  const hasBars = studies.volumes.some(s => s.plots[0].enabled && !s.plots[0].mapping && !s.state);
   const volMax = Math.max(hasBars ? frame[3] : 0, visibleBounds(studies.volumes,start,end,limit)[1]);
   return { frame, centers, indices, columns, scales, volMax };
 }
@@ -123,7 +152,7 @@ function drawStudy(chart, study, y, bottom, fillBand = true) {
       // At low zoom a column may combine many candles. Match the combined
       // candle's volume and direction, accounting for inverted screen Y.
       const i=indices[j], k=4+j*12;
-      const value=def.code===46 ? frame[k+5]*frame[3] : valueAt(plot,i,limit);
+      const value=def.code===46 && !plot.mapping && !study.state ? frame[k+5]*frame[3] : valueAt(plot,i,limit);
       if (!Number.isFinite(value)) continue;
       const rising = def.code===46 ? frame[k+4]<=frame[k+1] :
         def.slope ? value>=valueAt(plot,i-1,limit) : value>=0;

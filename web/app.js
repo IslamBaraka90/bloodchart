@@ -1,5 +1,9 @@
 import { createEngine } from './engine.js';
-import { coins, intervals, demoQuotes, market, parseCSV } from './data.js';
+import { coins, intervals, demoQuotes, market, quotesFor, parseCSV } from './data.js';
+import { KrakenFeed, mergeBar } from './stream.js';
+import { FrameBook } from './frames.js';
+import { Templates } from './templates.js';
+import { AlertBook } from './alerts.js';
 import { icon, coinIcon } from './icons.js';
 import { StudyPanel } from './study-panel.js';
 import { valueAt, formatValue } from './plots.js';
@@ -16,7 +20,7 @@ const small = matchMedia('(max-width: 860px)');
 let engine, chart, demo, file, request = 0, refreshed, timer, toastTimer, loading = false;
 let minutes = 60, source = 'demo', coin = coins[0], quotes = {}, range = '';
 let replay = false, speed = 1, stale = false;
-let studies;
+let studies, alerts, templates, stream, streamState='', frames, quotePaint, lastUpdate=0;
 const styles = { candles: 'Candlesticks', line: 'Line', area: 'Area' };
 const tools = {
   cross: 'Crosshair & pan (Esc)', trend: 'Trend line (T)', horizontal: 'Horizontal line (H)',
@@ -69,7 +73,7 @@ function modal(title, content) {
   const el = $('modal');
   el.innerHTML = `<div class="flex head"><h2>${title}</h2>${space}<button id="dismiss" aria-label="Close">${icon('close')}</button></div>${content}`;
   $('dismiss').onclick = () => el.close();
-  el.showModal();
+  if (!el.open) el.showModal();
 }
 function sidebar(open) {
   document.body.classList.toggle('collapsed', !open);
@@ -122,6 +126,12 @@ function indicatorActions(e) {
   const item = studies.items[index];
   if (!item) return;
   if (button.dataset.action === 'edit') studies.settings(item.code, index);
+  else if (button.dataset.action === 'alert') {
+    const s=chart.studies.active.find(s=>s.index===index);
+    const k=s?.plots.findIndex(p=>p.enabled && p.shift>=0);
+    if (k>=0) alerts.form(null,s.key+'#'+k);
+    else notify('Enable a current plot to create an alert.');
+  }
   else studies.change(index, button.dataset.action);
 }
 
@@ -133,6 +143,7 @@ function studyLabel(s) {
       <i class="swatch" style="background:${s.plots.find(p=>p.enabled).color}"></i>${s.label}</button>
     <span class="readouts">${plots}</span>
     <span class="legendTools">
+      <button data-study="${s.index}" data-action="alert" title="Alert on ${s.def.short}">${icon('bell',15)}</button>
       <button data-study="${s.index}" data-action="hide" title="Hide ${s.def.short}">${icon('eye',15)}</button>
       <button data-study="${s.index}" data-action="edit" title="Edit ${s.def.short}">${icon('config',15)}</button>
       <button data-study="${s.index}" data-action="remove" title="Remove ${s.def.short}">${icon('close',15)}</button>
@@ -141,8 +152,9 @@ function studyLabel(s) {
 
 let lastLegend;
 function showStudies(i, panes) {
-  if (lastLegend !== chart.studies) {
-    lastLegend = chart.studies;
+  const key=chart.studies.active.map(s=>s.index+':'+s.label).join('|');
+  if (lastLegend !== key) {
+    lastLegend = key;
     $('values').innerHTML = chart.studies.active.filter(s=>!s.def.pane).map(studyLabel).join('');
     $('toggleValues').hidden = !$('values').childElementCount;
     $('paneLabels').innerHTML = panes.map(p=>studyLabel(p.s)).join('');
@@ -180,7 +192,8 @@ function help() {
     <p><kbd>/</kbd> Search &nbsp; <kbd>Home</kbd> Reset &nbsp; <kbd>Esc</kbd> Cancel</p>
     <p><kbd>T</kbd> Trend &nbsp; <kbd>H</kbd> Horizontal &nbsp; <kbd>M</kbd> Measure</p>
     <p><kbd>Ctrl Z</kbd> Undo &nbsp; <kbd>Ctrl Y</kbd> Redo &nbsp; <kbd>+ / −</kbd> Zoom</p>
-    <p>Demo prices are synthetic. Kraken quotes use the UTC day open and refresh about once a minute. The latest candle may be unfinished.</p>
+    <p>Press <kbd>A</kbd> for alerts or <kbd>L</kbd> for templates. Alerts monitor this open chart. Test Demo and CSV rules by stepping forward in Replay. Choose a study’s Timeframe in Inputs to sample closed candles from another interval.</p>
+    <p>Demo prices are synthetic. Select Kraken for live updates. A green dot means the stream is connected. During reconnection the app tries to refresh snapshots every minute. The latest candle may be unfinished.</p>
     <p>Import a CSV with the header <code>time,open,high,low,close,volume</code> and numeric rows in increasing Unix seconds. Files stay on this device.</p>`);
 }
 
@@ -212,6 +225,7 @@ function listQuotes() {
   for (const asset of watch) {
     const row = document.createElement('button');
     row.className = 'row' + (asset === coin ? ' current' : '');
+    row.dataset.asset = asset.id;
     const q = quotes[asset.id];
     const last = q?.stats[3], change = q?.stats[5];
     row.innerHTML = `<span class="flex">${coinIcon(asset.id)}<strong>${asset.pair}</strong></span>
@@ -230,7 +244,7 @@ function detail() {
   const label = local ? 'Series' : 'Day';
   const value = v => money(v, coin.digits);
   const state = replay ? 'Replay' : source === 'demo' ? 'Demo data' : source === 'csv' ? 'Local file' :
-    (stale ? 'Stale · ' : 'Kraken · ') + refreshed.toISOString().slice(11, 16) + ' UTC';
+    (stale ? 'Stale' : streamState) + ' · ' + refreshed.toISOString().slice(11, 19) + ' UTC';
   $('detail').innerHTML = `<div class="flex">${coinIcon(coin.id, 25)}<h2>${coin.pair}</h2>${space}<small class="muted">${state}</small></div>
     <div class="quote">${value(last)} <small>${currency}</small></div>
     <div class="change ${tone(change)}">${sign(last-open)}${value(last-open)} &nbsp; (${pct(change)})</div>
@@ -253,11 +267,11 @@ function legend(i, panes) {
 function sourceMenu() {
   const choices = [
     ['Demo data', 'candles', () => load('demo', coin === file?.coin ? watch[0] : coin, minutes || 60), source === 'demo'],
-    ['Kraken · refresh 60s', 'refresh', () => load('kraken', coin === file?.coin ? watch[0] : coin, minutes || 60), source === 'kraken'],
+    ['Kraken · Live stream', 'refresh', () => load('kraken', coin === file?.coin ? watch[0] : coin, minutes || 60), source === 'kraken'],
     ['Import CSV', 'upload', () => $('csv').click()],
     ['Export CSV', 'export', exportCSV]
   ];
-  if (source === 'kraken') choices.push(['Refresh now', 'clock', () => load(source, coin, minutes, true)]);
+  if (source === 'kraken' && !replay) choices.push(['Reconnect and refresh', 'clock', () => stream?.start(true)]);
   menu('source', choices);
 }
 function select(asset) {
@@ -273,9 +287,7 @@ function controls() {
   document.title = coin.pair + ' · ' + label + ' — BloodChart';
   $('ticker').innerHTML = coinIcon(coin.id, 24) + coin.name + (source === 'csv' ? '' : ' / U.S. Dollar') + `<small>·&nbsp; ${label}</small>`;
   control('symbol', icon('search', 17) + coin.pair, () => symbolDialog());
-  const status = source === 'demo' ? 'Demo' : source === 'csv' ? 'CSV' : stale ? 'Stale' : 'Kraken';
-  control('source', `<i class="dot ${stale ? '' : source}"></i>${status}${icon('down', 13)}`, sourceMenu);
-  $('source').title = 'Data sources and CSV files';
+  sourceButton();
   $('intervals').replaceChildren();
   const options = available().map(([n, text]) => {
     const button = document.createElement('button');
@@ -298,17 +310,127 @@ function controls() {
 }
 function key() { return 'draw.' + source + '.' + coin.id + '.' + minutes; }
 
-async function load(mode, asset, interval, refresh = false, targetRange = '') {
-  if (refresh && (loading || replay)) return;
+function sourceButton() {
+  const realtime = source==='kraken' && !replay;
+  const status = stale ? 'Stale' : streamState;
+  const label = source==='demo' ? 'Demo' : source==='csv' ? 'CSV' : 'Kraken';
+  const dot = realtime && status==='Live' ? 'kraken' : source==='csv' ? 'csv' : '';
+  const suffix = realtime ? '<span class="feedState">'+status+'</span>' : '';
+  control('source','<i class="dot '+dot+'"></i>'+label+suffix+icon('down',13),sourceMenu);
+  $('source').dataset.stream=realtime?status:'';
+  $('source').title=realtime ? 'Kraken · '+status+' · Data sources' : 'Data sources and CSV files';
+}
+
+function alertContext() {
+  const simulation = replay || source!=='kraken';
+  const channel=simulation?'Replay':'Live';
+  const label=intervals.get(minutes)||'Raw';
+  const market=[source==='kraken'?'Kraken':source==='csv'?'CSV':'Demo',coin.pair,label,channel].join(' · ');
+  return {chart,simulation,market,playing:replay,status:streamState,
+    scope:[source,source==='csv'?file.id:coin.id,minutes,channel].join('/')};
+}
+
+function setQuote(asset,last) {
+  const stats=quotes[asset.id]?.stats;
+  if (!stats || replay || source!=='kraken') return;
+  stats[1]=Math.max(stats[1],last);
+  stats[2]=Math.min(stats[2],last);
+  stats[3]=last;
+  stats[5]=(last/stats[0]-1)*100;
+  if (quotePaint) return;
+  quotePaint=requestAnimationFrame(()=>{
+    quotePaint=0;
+    if (replay || source!=='kraken') return;
+    for (const asset of watch) {
+      const row=$('pairs').querySelector('[data-asset="'+asset.id+'"]');
+      const q=quotes[asset.id]?.stats;
+      if (!row || !q) continue;
+      row.children[2].textContent=money(q[3],asset.digits);
+      row.children[3].className=tone(q[5]);
+      row.children[3].textContent=pct(q[5]);
+    }
+    detail();
+  });
+}
+
+function stopStream() {
+  stream?.stop();
+  stream=null;
+  streamState='';
+}
+function replaceHistory(result) {
+  quotes=result.quotes;
+  refreshed=new Date();
+  stale=false;
+  chart.tick(result.rows,studies.items);
+  frames.refresh(true);
+  alerts.reset();
+  listQuotes();
+  detail();
+}
+
+function startStream(recover=false) {
+  stopStream();
+  if (source!=='kraken' || replay) return;
+  const feed = stream = new KrakenFeed(coin,minutes,{
+    status(state) {
+      streamState=state;
+      if (state==='Live') { stale=false; alerts.reset(); }
+      sourceButton(); detail();
+    },
+    quote:setQuote,
+    async recover() {
+      const result=await market(engine,coin,minutes);
+      return ()=>replaceHistory(result);
+    },
+    bar(bar,baseline) {
+      const before=chart.rows;
+      const rows=mergeBar(before,bar,minutes);
+      if (!rows) return false;
+      if (rows===before) return true;
+      const rollover=rows.at(-6)!==before.at(-6);
+      refreshed=new Date();
+      lastUpdate=Date.now();
+      chart.tick(rows,studies.items);
+      if (!baseline) alerts.observe(rollover);
+      setQuote(coin,rows.at(-2));
+      return true;
+    }
+  });
+  feed.start(recover);
+}
+
+// Keep Kraken's UTC-day statistics separate from the rolling 24h ticker.
+// A full REST refresh is also a fallback when WebSocket access is blocked.
+async function snapshotRefresh() {
+  const feed=stream;
+  if (!feed || replay || loading) return;
+  const live=streamState==='Live';
+  const started=Date.now();
+  try {
+    const result=live ? await quotesFor(engine) : await market(engine,coin,minutes);
+    if (feed!==stream || replay || live!==(streamState==='Live')) return;
+    if (live) {
+      if (!result[coin.id]) return;
+      const last=quotes[coin.id].stats[3];
+      quotes=result;
+      if (lastUpdate>=started) setQuote(coin,last);
+      listQuotes(); detail();
+    } else { replaceHistory(result); sourceButton(); }
+  } catch {
+    if (feed===stream && streamState!=='Live') { stale=true; sourceButton(); detail(); }
+  }
+}
+
+async function load(mode, asset, interval, targetRange = '') {
   const token = ++request;
   loading = true;
-  if (!refresh) {
-    endReplay();
-    $('loading').textContent = mode === 'kraken' ? 'Fetching Kraken candles…' : 'Loading chart…';
-    $('loading').hidden = false;
-  }
+  endReplay(false);
+  stopStream();
+  $('loading').textContent = mode === 'kraken' ? 'Fetching Kraken candles…' : 'Loading chart…';
+  $('loading').hidden = false;
   try {
-    let rows, book;
+    let rows, book, raw=null;
     if (mode === 'kraken') {
       const response = await market(engine, asset, interval);
       if (token !== request) return;
@@ -316,26 +438,34 @@ async function load(mode, asset, interval, refresh = false, targetRange = '') {
       book = response.quotes;
       refreshed = new Date();
     } else {
-      rows = engine.candles(mode === 'csv' ? file.rows : engine.demo(asset), interval);
+      raw = mode==='csv' ? file.rows : engine.demo(asset);
+      rows = engine.candles(raw, interval);
       book = mode === 'csv' ? {} : demo;
     }
+    frames?.close();
+    frames=new FrameBook(engine,asset,raw,mode==='csv'?file.shortest:300,(book,tf)=>{
+      if (book!==frames) return;
+      chart.study(studies.items,true);
+      if (!replay && source==='kraken' && streamState==='Live') alerts.observe(false,tf);
+      else alerts.reset();
+    });
     coin = asset;
     minutes = interval;
     source = mode;
     quotes = book;
     stale = false;
-    const marks = refresh ? chart.marks : source === 'csv' ? [] : read(key(), []);
-    chart.load(rows, coin, studies.items, marks, refresh, minutes);
-    if (!refresh) {
-      chooseTool('cross');
-      setRange('');
-    }
+    const marks = source === 'csv' ? [] : read(key(), []);
+    chart.load(rows,coin,studies.items,marks,false,minutes,frames);
+    alerts.reset();
+    chooseTool('cross');
+    setRange('');
     controls();
+    startStream();
     if (targetRange) showRange(targetRange);
   } catch (error) {
     if (token !== request) return;
     if (!chart.rows) throw error;
-    if (refresh) { stale = true; controls(); }
+    if (source==='kraken') startStream(true);
     notify(mode === 'kraken' ? 'Kraken unavailable. Kept the previous chart. ' + error.message : error.message);
   } finally {
     if (request === token) {
@@ -361,7 +491,7 @@ function rangeCount(value) {
 function showRange(value) {
   const days = ranges[value];
   const interval = days <= 1 ? 15 : days <= 5 ? 60 : days <= 90 ? 240 : 1440;
-  if (!replay && source !== 'csv' && interval !== minutes) return load(source, coin, interval, false, value);
+  if (!replay && source !== 'csv' && interval !== minutes) return load(source, coin, interval, value);
   const count = rangeCount(value);
   if (count < Math.min(chart.limit, 8)) return notify('Choose a shorter interval for this range.');
   chart.window(count, chart.limit);
@@ -427,19 +557,23 @@ function stop() {
   clearInterval(timer);
   timer = null;
 }
-function endReplay() {
+function endReplay(resume=true) {
   if (!replay) return;
   stop();
   replay = false;
   $('replayBar').hidden = true;
   chart.limit = chart.total;
   chart.reset();
+  alerts.reset();
   controls();
+  if (resume) startStream(true);
 }
 function replayStep(change) {
   const minimum = Math.min(8, chart.total - 1);
   chart.limit = clamp(chart.limit + change, minimum, chart.total);
   chart.window(chart.count, chart.limit);
+  if (change>0) alerts.observe(true);
+  else if (change<0) alerts.reset();
   if (chart.limit === chart.total) stop();
   $('prev').disabled = chart.limit <= minimum;
   $('next').disabled = $('play').disabled = chart.limit === chart.total;
@@ -452,6 +586,7 @@ function replayStep(change) {
 function toggleReplay() {
   if (replay) return endReplay();
   if (loading || chart.total < 10) return notify('Replay needs at least 10 loaded bars.');
+  stopStream();
   replay = true;
   chooseTool('cross');
   setRange('');
@@ -474,6 +609,7 @@ function toggleReplay() {
   control('exit', icon('close'), endReplay);
   chart.limit = Math.min(chart.end, chart.total - Math.min(60, Math.ceil(chart.total / 3)));
   replayStep(0);
+  alerts.reset();
   controls();
 }
 
@@ -539,7 +675,22 @@ function setup() {
       else await document.documentElement.requestFullscreen();
     } catch { notify('Fullscreen is unavailable here.'); }
   });
-  studies = new StudyPanel(read, save, items => chart.study(items));
+  studies = new StudyPanel(read,save,items=>{
+    lastLegend=null;
+    chart.study(items);
+    alerts.reset();
+  },()=>available().map(([n])=>n));
+  templates = new Templates(studies,read,save,notify,modal);
+  control('templates',icon('layers')+'<span class="toolLabel">Templates</span>',()=>templates.open());
+  $('templates').title='Indicator templates (L)';
+  control('alerts',icon('bell')+'<span class="wide">Alerts</span><span id="alertCount"></span>',()=>alerts.open());
+  alerts = new AlertBook(read,save,alertContext,notify,modal);
+  $('plot').oncontextmenu=e=>{
+    const view=chart.view;
+    if (!view || e.offsetX>=view.w || e.offsetY>=view.divider) return;
+    e.preventDefault();
+    alerts.form(null,'price',view.priceAt(e.offsetY));
+  };
   const toggleValues = collapsed => {
     $('values').hidden = chart.collapsed = collapsed;
     $('toggleValues').setAttribute('aria-expanded', String(!collapsed));
@@ -578,6 +729,7 @@ function setup() {
     try {
       if (upload.size > 24 * 1024 * 1024) throw new Error('Maximum CSV size is 24 MB.');
       file = parseCSV(engine, await upload.text());
+      file.id=[upload.name,upload.size,upload.lastModified].join('-');
       await load('csv', file.coin, 0);
     } catch (error) { notify(error.message); }
   };
@@ -602,7 +754,7 @@ function setup() {
       }
       return;
     }
-    const action = { i: 'studies', '/': 'symbol', home: 'fit', t: 'trend', h: 'horizontal', m: 'measure',
+    const action = { i: 'studies', a:'alerts', l:'templates', '/': 'symbol', home: 'fit', t: 'trend', h: 'horizontal', m: 'measure',
       '+': 'plus', '=': 'plus', '-': 'minus', '?': 'help' }[key];
     if (action) { e.preventDefault(); $(action).click(); }
     if (replay && (key === 'arrowright' || key === 'arrowleft')) {
@@ -610,16 +762,18 @@ function setup() {
       $(key === 'arrowright' ? 'next' : 'prev').click();
     }
   });
-  setInterval(() => {
-    if (source === 'kraken' && !document.hidden && !chart.anchor && !chart.drag) load(source, coin, minutes, true);
-  }, 60000);
+  setInterval(snapshotRefresh,60000);
+  setInterval(()=>{ if (!replay) frames?.refresh(); },1000);
+  window.addEventListener('online',()=>{ if (stream && streamState!=='Live') stream.start(true); });
+  window.addEventListener('pagehide',stopStream);
+  window.addEventListener('pageshow',e=>{ if (e.persisted) startStream(true); });
 }
 
 try {
   const wasm = typeof bundledWasm === 'undefined' ? './engine.wasm' : bundledWasm;
   engine = await createEngine(await (await fetch(wasm)).arrayBuffer());
   demo = demoQuotes(engine);
-  chart = new Chart($('plot'), engine, { drawn, legend });
+  chart = new Chart($('plot'), engine, { drawn, legend, alertLevels:()=>alerts.levels() });
   setup();
   await load('demo', coin, minutes);
 } catch (error) {
