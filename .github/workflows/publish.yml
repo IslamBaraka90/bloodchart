@@ -1,0 +1,32 @@
+name: Publish static BloodChart
+on:
+  push:
+    branches: [gh-pages]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: bloodchart-static
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-slim
+    timeout-minutes: 12
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Package the standalone app
+        run: |
+          mkdir site
+          cp index.html .nojekyll site/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: publish
+        uses: actions/deploy-pages@v5
