@@ -1,0 +1,39 @@
+name: Verify public BloodChart
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["pages build and deployment", "Publish static BloodChart"]
+    types: [completed]
+    branches: [gh-pages]
+permissions:
+  contents: read
+concurrency:
+  group: bloodchart-hosted-check
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: gh-pages
+          path: published
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install Chromium
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium --only-shell
+      - name: Test the public chart at desktop and phone widths
+        run: node tests/pages.mjs published/index.html

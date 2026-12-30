@@ -98,9 +98,12 @@ npm test
 npm ci
 npx playwright install chromium --only-shell
 npm run test:browser
+node tests/pages.mjs --local
 ```
 
 `npm test` runs Blood checks, lint, native-language tests, a WebAssembly build and Node integration tests. Only the browser tests need Playwright. They cover all 56 names and configuration forms, the local server and the offline build. The optional [reference check](docs/indicators.md#reproduce-the-numerical-checks) compares the 87 series against TA-Lib and Python calculations.
+
+The [Pages check](.github/workflows/check-pages.yml) runs after a successful Pages deployment. It compares the public response to `gh-pages/index.html` and exercises the chart at desktop and phone widths. Run `node tests/pages.mjs --local` to test the standalone file under the same URL path on a temporary local server. To check production manually, run `node tests/pages.mjs path/to/published/index.html` with the exact HTML from the Pages branch.
 
 ## How it works
 
