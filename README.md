@@ -2,13 +2,15 @@
 
 An open-source charting workspace for exploring market data in your browser. Draw on candlesticks, compare indicators and replay a session one bar at a time. The chart engine is written in [Blood](https://github.com/anomalyco/blood) and compiled to WebAssembly.
 
-**[Download BloodChart.html](https://github.com/IslamBaraka90/bloodchart/releases/latest/download/BloodChart.html)** · [Source](engine/) · [Build instructions](#build-from-source) · [MIT license](LICENSE)
+**[Open the live demo](https://islambaraka90.github.io/bloodchart/)** · [Download for offline use](https://github.com/IslamBaraka90/bloodchart/releases/latest/download/BloodChart.html) · [Source](engine/) · [Build instructions](#build-from-source) · [MIT license](LICENSE)
 
-![BloodChart showing an hourly simulated Bitcoin chart with two moving averages, volume, RSI and a watchlist](docs/bloodchart.png)
+[![BloodChart showing an hourly simulated Bitcoin chart with two moving averages, volume, RSI and a watchlist](docs/bloodchart.png)](https://islambaraka90.github.io/bloodchart/)
 
 ## Try it
 
-Open the downloaded HTML file in a modern browser. It includes the app and the compiled engine. You can use the demo and local files offline.
+Open the [live demo](https://islambaraka90.github.io/bloodchart/) in a modern browser. It starts with simulated prices. Choose **Demo → Kraken** for public market data or **Demo → Import CSV** for your own candles.
+
+For offline use, download `BloodChart.html` and open it directly. The file includes the app and the compiled engine.
 
 1. Select **BTCUSD** or press `/` to search the twelve supported USD crypto pairs. Use **+** in the watchlist to change which pairs appear.
 2. Choose an interval from five minutes to one week. Scroll to zoom around the pointer, drag to pan, and press `Home` to restore the view.
