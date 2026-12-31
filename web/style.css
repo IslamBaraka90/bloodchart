@@ -459,6 +459,7 @@ kbd { border: 1px solid #3b4556; border-radius: 4px; font: inherit; font-size: 1
 #peerNotice { top:auto; bottom:38px; padding:4px 7px; color:#ffc983; background:#211d19e6; border-radius:5px; }
 #derived, #peerDerived { color:#98bdff; }
 #profileStats { color:#ffcc7c; white-space:pre; }
+#asOf { padding:4px 14px; background:#111720; border-bottom:1px solid var(--line); color:#adbbd1; font-size:11px; }
 .viewInfo button.warning { color:#ff987c; }
 #autoScale[aria-pressed=false], #peerAuto[aria-pressed=false] { color:#ffc983; background:#47341f80; }
 #autoScale,#profile,#split { margin-right:2px; }

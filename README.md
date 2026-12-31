@@ -10,9 +10,11 @@ An open-source charting workspace for exploring market data in your browser. Dra
 
 Open the [live demo](https://islambaraka90.github.io/bloodchart/) in a modern browser. It starts with simulated prices. Choose **Demo → Kraken** for public market data or **Demo → Import CSV** for your own candles.
 
+Try [global markets](https://islambaraka90.github.io/bloodchart/?view=markets), [Apple with volume profile](https://islambaraka90.github.io/bloodchart/?symbol=AAPL&profile=1) or [two synchronized demo charts](https://islambaraka90.github.io/bloodchart/?view=split&profile=1).
+
 For offline use, download `BloodChart.html` and open it directly. The file includes the app and the compiled engine.
 
-1. Select **BTCUSD** or press `/` to search the twelve supported USD crypto pairs. Use **+** in the watchlist to change which pairs appear.
+1. Select **BTCUSD** or press `/` to search crypto, stocks, ETFs, forex, indices and futures. Use **+** in the watchlist to change which crypto pairs appear.
 2. Pick a standard interval or press `C` for a custom interval. Scroll to zoom around the pointer, drag to pan, and press `Home` to restore the view.
 3. Press `I` or choose **Indicators** to search the [56 built-in indicators](docs/indicators.md) by name or abbreviation. Click a name to add it, or use the sliders to configure it first. Open the candlestick menu to change the chart style.
 4. Select a drawing tool and drag or click twice. The magnet snaps to candle prices. Press `T` for a trend line, `H` for a price level, `M` to measure a move or `Esc` to cancel.
@@ -75,9 +77,13 @@ Crossings require a transition from at or below to above a target, or the revers
 | **Demo** | The default uses two years of deterministic synthetic five-minute bars ending September 30, 2026 UTC. These prices are fictional. |
 | **Kraken** | The browser loads [OHLC history](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) and receives live [candles](https://docs.kraken.com/api/docs/websocket-v2/ohlc/) and [tickers](https://docs.kraken.com/api/docs/websocket-v2/ticker/) over Kraken's public WebSocket. No account or key is required. |
 | **Import CSV** | Local numeric OHLCV data. Open the **Demo** menu and choose **Import CSV**. No upload is involved. |
-| **Global markets** | The local Node server retrieves historical snapshots from Yahoo Finance for stocks, ETFs, forex, indices, commodity futures and equity or bond futures. Prices may be delayed. |
+| **Global markets** | Historical snapshots of stocks, ETFs, forex, indices, commodity futures and equity or bond futures. The chart displays the source and the time of the last available source candle in UTC. |
 
-With `npm start` running, press `/` to browse markets or enter a symbol like `AAPL`, `7203.T`, `EURUSD=X`, `^GSPC` or `GC=F`. Filtering the built-in directory stays local. **Search Yahoo** sends your search term through the local server. Selecting a global symbol requests its candles. Use **Snapshot → Reload snapshot** to refresh. The server caches history for a minute and searches for five minutes. This optional adapter uses public endpoints without credentials. Provider availability, history and volume vary. Daily bars use the exchange date and custom multiples group in UTC. A missing volume series produces an empty profile. The standalone HTML and GitHub Pages builds have no Node adapter. Demo, Kraken and CSV remain available there.
+Press `/` and try `AAPL`, `7203.T`, `EURUSD=X`, `^GSPC`, `GC=F`, `ES=F` or `QQQ`. Use **Snapshot → Reload snapshot** to request an update. The time above the chart shows the last source candle’s opening time. Snapshot data can be delayed or incomplete. Daily bars use the exchange date and custom multiples group in UTC. Missing volume produces an empty profile.
+
+**GitHub Pages and the downloaded HTML** use the public [Finance Dataset](https://github.com/benjaminpo/finance-dataset) maintained by [benjaminpo](https://github.com/benjaminpo). Your browser requests the selected ticker and interval directly from the corresponding [Kaggle archive](https://www.kaggle.com/datasets/benjaminpo/finance-dataset-intraday). The archive uses Yahoo Finance data and refreshes on its own schedule. **Search US listings** downloads Nasdaq and S&P 500 listings from the project on GitHub and filters them in your browser. Some listings lack a price file. If a request fails, the previous chart stays in place. The app contains no provider keys or bundled market history.
+
+**The local Node server** uses its own Yahoo Finance adapter. **Search Yahoo** sends your search term through the server. The server caches history for a minute and searches for five minutes. Symbol coverage differs between the two sources. For example, use `SAP.F` in the public picker for Frankfurt and `SAP.DE` locally for Xetra.
 
 Kraken returns a limited history for each interval. The last candle can still change. The watchlist shows the percentage change since the UTC day open, with day statistics refreshed approximately once a minute. If the socket disconnects the app retries with increasing delays, falls back to periodic snapshots and repairs chart history on reconnect. If snapshots also fail, **Stale** indicates that the last data is being retained. Live monitoring requires an active socket.
 
@@ -126,6 +132,8 @@ npm run test:browser
 node tests/pages.mjs --local
 ```
 
+The default Pages checks use a controlled response for external market data. To test real historical prices for all six asset classes on the deployed site, run `node tests/pages.mjs --live-markets` with a matching local build. External service availability affects this check.
+
 `npm test` runs Blood checks, lint, native-language tests, a WebAssembly build and Node integration tests. Only the browser tests need Playwright. They cover all 56 names and configuration forms, the local server and the offline build. The optional [reference check](docs/indicators.md#reproduce-the-numerical-checks) compares the 87 series against TA-Lib and Python calculations.
 
 The [Pages check](.github/workflows/check-pages.yml) runs after a successful Pages deployment. It compares the public response to `gh-pages/index.html` and exercises the chart at desktop and phone widths. Run `node tests/pages.mjs --local` to test the standalone file under the same URL path on a temporary local server. To check production manually, run `node tests/pages.mjs path/to/published/index.html` with the exact HTML from the Pages branch.
@@ -138,7 +146,7 @@ The [Pages check](.github/workflows/check-pages.yml) runs after a successful Pag
 | [prices.blood](engine/prices.blood) and [prices.js](web/prices.js) | Construct and display synthetic prices with links to source timestamps. |
 | [profile.blood](engine/profile.blood) and [profile.js](web/profile.js) | Calculate and render the visible volume distribution and value area. |
 | [split.js](web/split.js) | Synchronizes time windows and cursors and manages the second data feed. |
-| [markets.mjs](scripts/markets.mjs) and [markets.js](web/markets.js) | Handle local market search and historical snapshots. |
+| [markets.mjs](scripts/markets.mjs), [markets.js](web/markets.js) and [market-history.js](web/market-history.js) | Handle local and hosted market search, map archive symbols and read historical candles. |
 | [timeframes.blood](engine/timeframes.blood) and [frames.js](web/frames.js) | Align confirmed values across intervals and fetch separate Kraken histories. |
 | [stream.js](web/stream.js) and [alerts.js](web/alerts.js) | Manage WebSocket subscriptions, reconnects, alert evaluation and notification history. |
 | [templates.js](web/templates.js) | Saves and restores named copies of indicator stacks. |

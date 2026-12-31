@@ -15,6 +15,7 @@ import { priceSeries } from '../web/prices.js';
 import { matchingWindow } from '../web/split.js';
 import { normalizeHistory } from '../scripts/markets.mjs';
 import { snapshotRows } from '../web/markets.js';
+import { decodeHistory, historyURL } from '../web/market-history.js';
 
 const bytes = await readFile(new URL('../web/engine.wasm', import.meta.url));
 const engine = await createEngine(bytes);
@@ -464,4 +465,33 @@ test('market snapshots normalize venue dates, omit invalid quotes and preserve m
   const stub=[0,2,4,1,3,100,1800,3,3,3,3,0];
   assert.equal(snapshotRows(engine,stub,60).length,6);
   assert.equal(snapshotRows(engine,stub,30).length,12);
+});
+
+test('public archive uses the correct dataset, interval, venue and ticker',()=>{
+  for (const [pair,step,suffix,file] of [
+    ['AAPL',60,'-intraday','stocks_us/60m/AAPL.csv'],
+    ['EURUSD=X',5,'-intraday-fx','currencies/5m/EURUSD_X.csv'],
+    ['^GSPC',1440,'-indices','indices/1d/GSPC.csv'],
+    ['GC=F',15,'-intraday-futures','futures/15m/GC_F.csv'],
+    ['ES=F',60,'-intraday-futures','futures/60m/ES_F.csv'],
+    ['7203.T',60,'-intraday-jp','stocks_jp/60m/7203.T.csv'],
+    ['QQQ',1440,'','stocks_us/1d/QQQ.csv']
+  ]) assert.equal(historyURL(pair,step),
+    'https://api.kaggle.com/v1/datasets/download/benjaminpo/finance-dataset'+suffix+'/'+encodeURIComponent(file));
+  assert.throws(()=>historyURL('bad/input',60));
+  assert.throws(()=>historyURL('AAPL',32));
+});
+
+test('archive import uses raw OHLCV, UTC times and exchange dates and rejects non-data',()=>{
+  const sample=[
+    'Datetime,Open,High,Low,Close,Adj Close,Volume',
+    '2026-08-04T10:30:00+0100,30,34,29,31,15,20',
+    '2026-08-04T11:30:00+0100,30,29,28,31,16,12',
+    '2026-08-05T11:30:00+0100,31,36,30,35,17,12',
+    '2026-08-05T11:30:00+0100,31,36,30,34,17,'
+  ].join('\r\n');
+  const data=decodeHistory(sample,60);
+  assert.deepEqual(data,[Date.UTC(2026,7,4,9,30)/1000,30,34,29,31,20,Date.UTC(2026,7,5,10,30)/1000,31,36,30,34,0]);
+  assert.equal(decodeHistory(sample,1440)[0],Date.UTC(2026,7,4)/1000);
+  assert.throws(()=>decodeHistory('<html>Offline</html>',60));
 });

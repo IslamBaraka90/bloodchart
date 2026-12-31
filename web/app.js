@@ -10,7 +10,7 @@ import { LayoutManager } from './layouts.js';
 import { scales } from './scales.js';
 import { defaults, profileForm, validProfile } from './profile.js';
 import { styles, describeStyle, typeMenu, isDerived } from './prices.js';
-import { snapshotFor, marketPicker, byId, localMarkets } from './markets.js';
+import { snapshotFor, marketPicker, byId, catalog as markets, provider } from './markets.js';
 import { Split } from './split.js';
 import { icon, coinIcon } from './icons.js';
 import { StudyPanel } from './study-panel.js';
@@ -47,7 +47,7 @@ let watch = coins.filter(c => Array.isArray(favorites) && favorites.includes(c.i
 if (!watch.length) watch = coins.slice(0, 9);
 coin = watch[0];
 let nativeRows, recent=[];
-let compare, layouts, split;
+let compare, layouts, split, marketRequest;
 const savedIntervals=read('recentIntervals',[]);
 if (Array.isArray(savedIntervals)) recent=savedIntervals.filter(validInterval).slice(0,8);
 
@@ -91,7 +91,7 @@ function sidebar(open) {
   press($('sidebar'), open);
 }
 function symbolDialog(edit = false, selected=select, current=coin, initial='All', title='Find a symbol') {
-  if (!edit && localMarkets) return marketPicker({coins,coin:current,modal,icon,coinIcon,selected,initial,title});
+  if (!edit) return marketPicker({coins,coin:current,modal,icon,coinIcon,selected,initial,title});
   modal(edit ? 'Edit watchlist' : 'Find a symbol',
     '<input type="search" id="query" placeholder="Search name or symbol" aria-label="Search name or symbol"><div id="results"></div>');
   const filter = () => {
@@ -259,7 +259,7 @@ function detail() {
   const currency = source === 'csv' ? '' : source==='market'?coin.currency.replace(/[^a-z0-9]/gi,''):'USD';
   const label = local ? 'Series' : 'Day';
   const value = v => money(v, coin.digits);
-  const state = replay ? 'Replay' : source === 'demo' ? 'Demo data' : source === 'csv' ? 'Local file' : source==='market' ? 'Yahoo · Snapshot' :
+  const state = replay ? 'Replay' : source === 'demo' ? 'Demo data' : source === 'csv' ? 'Local file' : source==='market' ? provider+' · Snapshot' :
     (stale ? 'Stale' : streamState) + ' · ' + refreshed.toISOString().slice(11, 19) + ' UTC';
   $('detail').innerHTML = `<div class="flex">${coinIcon(coin.id, 25)}<h2>${coin.pair}</h2>${space}<small class="muted">${state}</small></div>
     <div class="quote">${value(last)} <small>${currency}</small></div>
@@ -296,7 +296,7 @@ function sourceMenu() {
   const choices = [
     ['Demo data', 'candles', () => load('demo', crypto, target), source === 'demo'],
     ['Kraken · Live stream', 'refresh', () => load('kraken', crypto, restriction(target,'kraken')?60:target), source === 'kraken'],
-    ...(localMarkets?[['Global markets · Snapshot','search',()=>symbolDialog(false,select,coin,'Stocks'),source==='market']]:[]),
+    ['Global markets · Snapshot','search',()=>symbolDialog(false,select,coin,'Stocks'),source==='market'],
     ['Import CSV', 'upload', () => $('csv').click()],
     ['Export CSV', 'export', exportCSV]
   ];
@@ -340,6 +340,8 @@ function controls() {
   $('ticker').querySelector('span').textContent=name;
   $('ticker').title=name;
   $('ticker').querySelector('small').textContent='· '+[label,coin.venue,coin.currency].filter(Boolean).join(' · ');
+  $('asOf').hidden=!coin.market || replay;
+  $('asOf').textContent=coin.market && !replay?provider+' · Last bar '+coin.asOf+' UTC':'';
   control('symbol', icon('search', 17) + coin.pair, () => symbolDialog());
   sourceButton();
   $('intervals').replaceChildren();
@@ -371,7 +373,7 @@ function sourceButton() {
   const suffix = realtime ? '<span class="feedState">'+status+'</span>' : '';
   control('source','<i class="dot '+dot+'"></i>'+label+suffix+icon('down',13),sourceMenu);
   $('source').dataset.stream=realtime?status:'';
-  $('source').title=realtime ? 'Kraken · '+status+' · Data sources' : source==='market'?'Yahoo Finance snapshot · May be delayed · Reload from this menu':'Data sources and CSV files';
+  $('source').title=realtime ? 'Kraken · '+status+' · Data sources' : source==='market'?provider+' snapshot · May be delayed · Reload from this menu':'Data sources and CSV files';
 }
 
 function alertContext() {
@@ -486,6 +488,8 @@ async function load(mode, asset, interval, targetRange = '', layout=null) {
   const reason=restriction(interval,mode,file);
   if (reason) { notify(reason); return false; }
   const token = ++request;
+  marketRequest?.abort();
+  marketRequest=mode==='market'?new AbortController():null;
   loading = true;
   endReplay(false);
   stopStream();
@@ -494,7 +498,7 @@ async function load(mode, asset, interval, targetRange = '', layout=null) {
   try {
     let rows, book, raw=null, step=300;
     if (mode==='market') {
-      const result=await snapshotFor(engine,asset,interval);
+      const result=await snapshotFor(engine,asset,interval,marketRequest.signal);
       if (token!==request) return;
       ({rows,raw,step,coin:asset}=result);
       book={};
@@ -754,7 +758,7 @@ function capturePanel(chart,source,labels) {
   c.fillStyle = '#e7ebf2';
   c.font = 'bold 14px sans-serif';
   const style=styles[chart.style]+(isDerived(chart.style)?' (synthetic)':'');
-  c.fillText([chart.coin.pair,intervalName(chart.interval),source==='market'?'Yahoo snapshot':source,style,
+  c.fillText([chart.coin.pair,intervalName(chart.interval),source==='market'?provider+' snapshot':source,style,
     scales[chart.scaleMode],replay?'replay':'','BloodChart'].filter(Boolean).join('   ·   '),14,25,width-28);
   c.font = '12px sans-serif';
   const label = (study,x,y) => {
@@ -940,7 +944,10 @@ try {
   await load('demo', coin, minutes);
   const preview=new URLSearchParams(location.search);
   if (preview.get('profile')==='1') setProfile({...defaults,enabled:true});
+  const requested=markets.find(asset=>asset.pair===preview.get('symbol')?.toUpperCase());
+  if (requested) await load('market',requested,60);
   if (preview.get('view')==='split') await split.show(false);
+  if (preview.get('view')==='markets') symbolDialog(false,select,coin,'Stocks');
 } catch (error) {
   $('loading').hidden = false;
   $('loading').textContent = 'Could not start BloodChart. Run npm run build and open dist/BloodChart.html. ' + error.message;

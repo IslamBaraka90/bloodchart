@@ -6,7 +6,7 @@ import { intervalName, restriction, demoBars, customPicker, standard } from './i
 import { FrameBook } from './frames.js';
 import { StudyPanel } from './study-panel.js';
 import { defaults } from './library.js';
-import { snapshotFor, byId, catalog, localMarkets } from './markets.js';
+import { snapshotFor, byId, catalog, provider } from './markets.js';
 import { KrakenFeed, mergeBar } from './stream.js';
 
 const $=id=>document.getElementById(id);
@@ -63,7 +63,7 @@ export class Split {
       this.menu('peerSource',[
         ['Demo','candles',()=>this.load(coin,'demo',other.interval),this.source==='demo'],
         ['Kraken · Live stream','refresh',()=>this.load(coin,'kraken',other.interval),this.source==='kraken'],
-        ...(localMarkets?[['Global snapshots','search',()=>this.pick('Stocks'),this.source==='market']]:[]),
+        ['Global snapshots','search',()=>this.pick('Stocks'),this.source==='market'],
         ['Reload','refresh',()=>this.load(other.coin,this.source,other.interval)]
       ]);
     };
@@ -102,6 +102,7 @@ export class Split {
   }
   close() {
     this.token++;
+    this.marketRequest?.abort();
     this.enabled=false;
     this.stop();
     this.frames?.close();
@@ -166,6 +167,7 @@ export class Split {
     $('peerType').title=styles[c.style]+' · Second chart style';
     $('peerSource').textContent=this.context().replay?'Replay':this.source==='market'?'Snapshot':
       this.source==='kraken'?'Kraken · '+(this.status||'Connecting'):'Demo';
+    $('peerSource').title=c.coin.market && !this.context().replay?provider+' · Last bar '+c.coin.asOf+' UTC':'Second data source';
   }
   legend(i,panes) {
     const c=this.other;
@@ -188,6 +190,8 @@ export class Split {
     const error=restriction(minutes,source);
     if (error) return this.notify(error);
     const token=++this.token;
+    this.marketRequest?.abort();
+    this.marketRequest=source==='market'?new AbortController():null;
     const c=this.other,engine=c.engine;
     this.busy=true;
     this.stop();
@@ -197,7 +201,7 @@ export class Split {
     try {
       let rows,raw=null,step=300,result;
       if (source==='market') {
-        result=await snapshotFor(engine,asset,minutes);
+        result=await snapshotFor(engine,asset,minutes,this.marketRequest.signal);
         ({coin:asset,rows,raw,step}=result);
       } else if (source==='kraken') {
         result=await periodFor(engine,asset,minutes);
