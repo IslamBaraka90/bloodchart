@@ -1,0 +1,135 @@
+namespace bloodchart
+
+@export("bc_heikin")
+pub fn heikin_ashi(rows: [f64], mut out: [f64]) -> bool {
+    if rows.len() < WIDTH || rows.len() % WIDTH != 0 || out.len() != rows.len() { return false }
+    let open = (rows[1] + rows[4]) / 2.0
+    for n in 0..rows.len() / WIDTH {
+        let k = n * WIDTH
+        let close = (rows[k+1] + rows[k+2] + rows[k+3] + rows[k+4]) / 4.0
+        out[k] = rows[k]
+        out[k+1] = open
+        out[k+2] = rows[k+2].max(open)
+        out[k+3] = rows[k+3].min(open)
+        out[k+4] = close
+        out[k+5] = rows[k+5]
+        open = (open + close) / 2.0
+    }
+    true
+}
+
+priv fn write_column(mut out: [f64], index: u64, time: f64, open: f64, close: f64, volume: f64) {
+    let k = index * WIDTH
+    out[k] = time
+    out[k+1] = open
+    out[k+2] = open.max(close)
+    out[k+3] = open.min(close)
+    out[k+4] = close
+    out[k+5] = volume
+}
+
+/// Reconstruct range bars with a deterministic path through each source
+/// candle. Bullish: O-L-H-C. Bearish: O-H-L-C. Include the unfinished bar.
+priv fn range_bars(rows: [f64], mut out: [f64], box: f64) -> i32 {
+    let size: u64 = 0
+    let open = rows[1]
+    let high = open
+    let low = open
+    let volume = 0.0
+    for n in 0..rows.len() / WIDTH {
+        let k = n * WIDTH
+        let up = rows[k+4] >= rows[k+1]
+        let prior = size
+        for point in 0..4 {
+            let price = match point {
+                0 => rows[k+1]
+                1 => if up { rows[k+3] } else { rows[k+2] }
+                2 => if up { rows[k+2] } else { rows[k+3] }
+                _ => rows[k+4]
+            }
+            while price >= low + box || price <= high - box {
+                if size >= out.len() / WIDTH { return -1 }
+                let close = if price >= low + box { low + box } else { high - box }
+                write_column(mut out,size,rows[k],open,close,volume)
+                out[size*WIDTH+2] = high.max(close)
+                out[size*WIDTH+3] = low.min(close)
+                size += 1
+                open = close
+                high = close
+                low = close
+                volume = 0.0
+            }
+            high = high.max(price)
+            low = low.min(price)
+        }
+        if size == prior { volume += rows[k+5] }
+        else {
+            let part = rows[k+5] / (size-prior).to_f64()
+            for j in prior..size { out[j*WIDTH+5] += part }
+        }
+    }
+    if high > low || volume > 0.0 || size == 0 {
+        if size >= out.len() / WIDTH { return -1 }
+        write_column(mut out,size,rows[rows.len()-WIDTH],open,rows[rows.len()-2],volume)
+        out[size*WIDTH+2] = high
+        out[size*WIDTH+3] = low
+        size += 1
+    }
+    size.to_i32()
+}
+
+/// 1 Renko (two-box reversal), 2 Kagi, 3 Point & Figure, 4 range.
+/// Close-based charts start at the first close. Column timestamps are the
+/// last contributing price change. Stop at capacity before expensive gaps.
+@export("bc_columns")
+pub fn price_columns(rows: [f64], mut out: [f64], kind: u32, box: f64, reversal: u32) -> i32 {
+    if rows.len() < WIDTH || rows.len() % WIDTH != 0 || !(box > 0.0) || !box.is_finite() ||
+        kind < 1 || kind > 4 || reversal < 1 || reversal > 100 { return -2 }
+    if kind == 4 { return range_bars(rows,mut out,box) }
+    let size: u64 = 0
+    let last = rows[4]
+    let direction = 0.0
+    let pending = rows[5]
+    for n in 1..rows.len() / WIDTH {
+        let k = n * WIDTH
+        let close = rows[k+4]
+        pending += rows[k+5]
+        let delta = close - last
+        let sign = if delta > 0.0 { 1.0 } else { -1.0 }
+        let same = direction == sign
+        let reversing = direction != 0.0 && !same
+        let boxes = (delta.abs()/box + 1.0e-9).floor()
+        if kind == 1 {
+            let skip = if reversing { 1.0 } else { 0.0 }
+            if boxes <= skip { continue }
+            if boxes - skip > (out.len() / WIDTH - size).to_f64() { return -1 }
+            let part = pending / (boxes - skip)
+            last += sign * box * skip
+            for _ in 0..(boxes-skip).to_u64() {
+                write_column(mut out,size,rows[k],last,last+sign*box,part)
+                last += sign * box
+                size += 1
+            }
+        } else {
+            if kind == 2 {
+                if delta == 0.0 || (!same && boxes < 1.0) { continue }
+            } else if boxes < 1.0 || (reversing && boxes < reversal.to_f64()) { continue }
+            let target = if kind == 2 { close } else { last + sign*boxes*box }
+            if same {
+                let prior = (size-1)*WIDTH
+                let open = out[prior+1]
+                let volume = out[prior+5] + pending
+                write_column(mut out,size-1,rows[k],open,target,volume)
+            } else {
+                if size >= out.len() / WIDTH { return -1 }
+                write_column(mut out,size,rows[k],last,target,pending)
+                size += 1
+            }
+            last = target
+        }
+        direction = sign
+        pending = 0.0
+    }
+    if size > 0 { out[size*WIDTH-1] += pending }
+    size.to_i32()
+}

@@ -33,6 +33,12 @@
     <nav aria-label="Drawing tools" id="tools"></nav>
     <section id="workspace" aria-label="Chart workspace">
       <div id="compareStrip" hidden></div>
+      <div id="chartsGrid">
+      <div id="primary">
+      <div id="viewInfo" class="viewInfo" hidden>
+        <button id="derived" hidden></button>
+        <button id="profileStats" hidden></button>
+      </div>
       <div id="stage">
         <canvas id="plot" aria-label="Interactive price and volume chart" tabindex="0"></canvas>
         <div id="legend">
@@ -46,10 +52,34 @@
         <div id="loading" role="status">Loading BloodChart…</div>
         <div id="hint" hidden></div>
       </div>
+      </div>
+      <section id="peer" aria-label="Second chart" hidden>
+        <div id="peerTools" class="flex">
+          <button id="peerSymbol" title="Second symbol"></button>
+          <button id="peerInterval" title="Second interval"></button>
+          <button id="peerType" title="Second chart style"></button>
+          <button id="peerStudies" title="Second chart indicators" aria-label="Second chart indicators"></button>
+          <button id="peerSource" title="Second data source"></button>
+          <div class="space"></div>
+          <button id="peerAuto" title="Fit second price axis">Auto</button>
+          <button id="peerClose" aria-label="Close second chart"></button>
+        </div>
+        <div class="viewInfo" id="peerInfo" hidden><button id="peerDerived"></button></div>
+        <div id="peerStage">
+          <canvas id="peerPlot" aria-label="Second price chart" tabindex="0"></canvas>
+          <div id="peerLegend"></div>
+          <div id="peerPanes"></div>
+          <div id="peerNotice" role="status" hidden></div>
+        </div>
+      </section>
+      </div>
       <footer>
         <div id="ranges" role="group" aria-label="Time range"></div>
         <div class="space"></div>
         <time id="clock"></time>
+        <button id="profile" title="Visible range volume profile (V)" aria-label="Volume profile"></button>
+        <button id="split" title="Synchronized charts (S)" aria-label="Synchronized charts"></button>
+        <button id="autoScale" aria-label="Automatic price scale" title="Fit prices · Drag the right scale to adjust">Auto</button>
         <button id="scaleMode" aria-label="Price scale" title="Price scale"></button>
         <button id="layouts" aria-label="Chart layouts" title="Chart layouts (W)"></button>
         <button id="fit" title="Restore chart view (Home)">Reset</button>

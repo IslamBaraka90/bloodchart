@@ -14,17 +14,37 @@ For offline use, download `BloodChart.html` and open it directly. The file inclu
 
 1. Select **BTCUSD** or press `/` to search the twelve supported USD crypto pairs. Use **+** in the watchlist to change which pairs appear.
 2. Pick a standard interval or press `C` for a custom interval. Scroll to zoom around the pointer, drag to pan, and press `Home` to restore the view.
-3. Press `I` or choose **Indicators** to search the [56 built-in indicators](docs/indicators.md) by name or abbreviation. Click a name to add it, or use the sliders to configure it first. Switch between candles, line and area with the chart style control.
+3. Press `I` or choose **Indicators** to search the [56 built-in indicators](docs/indicators.md) by name or abbreviation. Click a name to add it, or use the sliders to configure it first. Open the candlestick menu to change the chart style.
 4. Select a drawing tool and drag or click twice. The magnet snaps to candle prices. Press `T` for a trend line, `H` for a price level, `M` to measure a move or `Esc` to cancel.
 5. Choose **Replay** to hide recent bars. Use the arrow keys to step backward or forward. The recent candles, series summary and CSV export stop at the replay position.
 6. Use the camera for a PNG or the data menu for a CSV. The CSV includes every loaded bar up to the replay position, including bars outside the viewport.
+
+## Explore the price chart
+
+**Scale prices.** Drag the price numbers on the right up to enlarge candles or down to compress them. Scrolling over the ruler or pressing `Shift + ↑` or `Shift + ↓` changes the same scale. The time window stays fixed. Drag the plot vertically to move the manual price range. Double-click or double-tap the ruler, or choose **Auto**, to fit the visible data. **Reset** also restores the time window.
+
+**Link two charts.** Press `S` or choose **Split** below the chart. Select **Side by side** or **Stacked**. Narrow screens stack automatically. The second chart has its own symbol, data source, interval, style, studies and price ruler. You can link the crosshair and time range separately. The chart matches UTC timestamps and only shows overlapping bars. When the histories do not overlap, a notice explains why the second chart kept its own view. During replay the second chart stops at the last fully elapsed bar. Drawing tools and alerts belong to the main chart. The camera exports both visible charts.
+
+**Inspect visible volume.** Press `V` or choose **Profile**. Set the number of price rows, value-area percentage, width and color grouping. The gold point of control (POC) is the row with the most volume. The value area expands from that row toward the larger neighboring volume until it covers the target share. VAL and VAH mark its lower and upper prices. The profile updates when you pan, zoom in time or replay. It estimates distribution uniformly across each source candle’s high-low range. Flat candles contribute to a single row. Up and down use candle direction. Trade-level order flow is unavailable.
+
+**Change the chart style.** The five additional styles show synthetic prices. Click the label above a price-based chart to adjust its size in price units or restore automatic sizing. The indicator calculations, alert rules, volume profile, magnet and CSV export use source candles.
+
+| Style | Construction |
+| --- | --- |
+| Heikin Ashi | Averages the OHLC prices for the close. Each open uses the prior synthetic open and close. |
+| Renko | Builds fixed-size bricks from closes with a two-brick reversal. |
+| Kagi | Extends a leg to new closing extremes until the reversal amount is reached. A break of the previous shoulder or waist changes the line weight. |
+| Point & Figure | Groups rising X and falling O columns by box size and reversal count. Dense columns simplify to strokes. |
+| Range | Estimates the intrabar path from open through low and high to close, visiting the high first for a down candle. Includes the unfinished bar. |
+
+Price-based columns can share timestamps or skip periods. Changing the source interval can change the result. The app limits a series to 524,288 columns and prompts you to increase the size if needed.
 
 ## Compare markets and save your chart
 
 1. Press `B` or use the plus beside the symbol. Pick up to four other markets, choose their line colors and select **Apply**. The comparison strip shows relative returns from the first visible candle all symbols share. Move the crosshair to inspect an earlier return. Missing candles leave gaps. Comparisons work with Demo and Kraken.
 2. Use the scale control below the chart to switch between **Linear**, **Logarithmic**, **Percentage** and **Indexed to 100**. Percentage and index values rebase when you pan or zoom. On price scales, each comparison line starts at the main symbol’s base price. Hover over its return for the original price.
 3. Press `C` to try 7 minutes, 45 minutes, 2 hours or another interval up to 4 weeks. The picker remembers eight custom choices. A CSV can use seconds when its spacing permits. Demo synthesizes one-minute bars for intervals that need them, using the last 180 days. Kraken groups data from a compatible exchange interval. Available history limits the choices.
-4. Press `W` or select **Layouts** to save a named view in this browser. Open, update, rename or delete it later. A layout stores the symbol, data source, interval, scale, viewport, chart style, drawings, studies, comparison lines and watchlist. **Previous layout** restores the view you just left. Alerts remain independent.
+4. Press `W` or select **Layouts** to save a named view in this browser. Open, update, rename or delete it later. A layout stores both chart views, link settings, manual price limits, profile configuration, symbols, sources, intervals, styles, drawings, studies, comparison lines and watchlist. **Previous layout** restores the view you just left. Alerts remain independent.
 
 ## Set up indicators
 
@@ -55,6 +75,9 @@ Crossings require a transition from at or below to above a target, or the revers
 | **Demo** | The default uses two years of deterministic synthetic five-minute bars ending September 30, 2026 UTC. These prices are fictional. |
 | **Kraken** | The browser loads [OHLC history](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) and receives live [candles](https://docs.kraken.com/api/docs/websocket-v2/ohlc/) and [tickers](https://docs.kraken.com/api/docs/websocket-v2/ticker/) over Kraken's public WebSocket. No account or key is required. |
 | **Import CSV** | Local numeric OHLCV data. Open the **Demo** menu and choose **Import CSV**. No upload is involved. |
+| **Global markets** | The local Node server retrieves historical snapshots from Yahoo Finance for stocks, ETFs, forex, indices, commodity futures and equity or bond futures. Prices may be delayed. |
+
+With `npm start` running, press `/` to browse markets or enter a symbol like `AAPL`, `7203.T`, `EURUSD=X`, `^GSPC` or `GC=F`. Filtering the built-in directory stays local. **Search Yahoo** sends your search term through the local server. Selecting a global symbol requests its candles. Use **Snapshot → Reload snapshot** to refresh. The server caches history for a minute and searches for five minutes. This optional adapter uses public endpoints without credentials. Provider availability, history and volume vary. Daily bars use the exchange date and custom multiples group in UTC. A missing volume series produces an empty profile. The standalone HTML and GitHub Pages builds have no Node adapter. Demo, Kraken and CSV remain available there.
 
 Kraken returns a limited history for each interval. The last candle can still change. The watchlist shows the percentage change since the UTC day open, with day statistics refreshed approximately once a minute. If the socket disconnects the app retries with increasing delays, falls back to periodic snapshots and repairs chart history on reconnect. If snapshots also fail, **Stale** indicates that the last data is being retained. Live monitoring requires an active socket.
 
@@ -91,6 +114,8 @@ Visit [127.0.0.1:4173](http://127.0.0.1:4173) or double-click `dist/BloodChart.h
 blood build --target wasm32-unknown-unknown --emit cdylib -o web/engine.wasm
 ```
 
+Set the `PORT` environment variable to use another local port. Append `?view=split&profile=1` to the chart URL to preview both features using demo prices.
+
 ### Run the tests
 
 ```sh
@@ -110,6 +135,10 @@ The [Pages check](.github/workflows/check-pages.yml) runs after a successful Pag
 | File | Responsibility |
 | --- | --- |
 | [market.blood](engine/market.blood) | Generates the demo, validates OHLCV and aggregates UTC candles. |
+| [prices.blood](engine/prices.blood) and [prices.js](web/prices.js) | Construct and display synthetic prices with links to source timestamps. |
+| [profile.blood](engine/profile.blood) and [profile.js](web/profile.js) | Calculate and render the visible volume distribution and value area. |
+| [split.js](web/split.js) | Synchronizes time windows and cursors and manages the second data feed. |
+| [markets.mjs](scripts/markets.mjs) and [markets.js](web/markets.js) | Handle local market search and historical snapshots. |
 | [timeframes.blood](engine/timeframes.blood) and [frames.js](web/frames.js) | Align confirmed values across intervals and fetch separate Kraken histories. |
 | [stream.js](web/stream.js) and [alerts.js](web/alerts.js) | Manage WebSocket subscriptions, reconnects, alert evaluation and notification history. |
 | [templates.js](web/templates.js) | Saves and restores named copies of indicator stacks. |

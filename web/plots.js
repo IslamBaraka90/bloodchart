@@ -1,6 +1,7 @@
 import { byCode, caption } from './library.js';
 import { visibleAt, secondsFor } from './intervals.js';
 import { compareWindow } from './scales.js';
+import { priceSeries } from './prices.js';
 
 // The plotted bar and the observation's timestamp can differ for Ichimoku.
 // Bound the input index as well as the display index during replay.
@@ -100,13 +101,22 @@ export function visibleFrame(chart, plotW, ticks, future) {
   const {rows,start,end,count,limit,studies} = chart;
   const mode = chart.scaleMode || 0;
   const bounds = visibleBounds(studies.overlays,start,end,limit,future,mode===1);
+  const series=priceSeries(chart);
+  if (series.synthetic && chart.profile?.enabled) {
+    for (let j=start*6;j<end*6;j+=6) {
+      bounds[0]=Math.min(bounds[0],rows[j+3]);
+      bounds[1]=Math.max(bounds[1],rows[j+2]);
+    }
+  }
   const comparison=compareWindow(chart,bounds);
-  const frame = chart.engine.frame(rows.subarray(start*6,end*6),Float64Array.of(...bounds,mode,comparison.base),plotW,ticks);
+  const frame = chart.engine.frame(series.data,Float64Array.of(...bounds,mode,comparison.base,
+    ...(chart.manual ? [...chart.manual,1] : [])),plotW,ticks);
   const columns = (frame.length-4)/12;
   const indices = new Int32Array(columns+future);
   const centers = new Float64Array(columns+future);
   for (let j=0; j<columns; j++) {
-    indices[j] = start + Math.floor((j+1)*count/columns) - 1;
+    indices[j] = series.map ? series.map[Math.floor((j+1)*series.map.length/columns)-1] :
+      start + Math.floor((j+1)*count/columns) - 1;
     centers[j] = frame[4+j*12]*plotW;
   }
   for (let j=0; j<future; j++) {
@@ -116,7 +126,7 @@ export function visibleFrame(chart, plotW, ticks, future) {
   const scales = studies.panes.map(s=>paneScale(s,start,end,limit));
   const hasBars = studies.volumes.some(s => s.plots[0].enabled && !s.plots[0].mapping && !s.state);
   const volMax = Math.max(hasBars ? frame[3] : 0, visibleBounds(studies.volumes,start,end,limit)[1]);
-  return { frame, centers, indices, columns, scales, volMax, ...comparison };
+  return { frame, series, centers, indices, columns, scales, volMax, ...comparison };
 }
 
 export function formatValue(value, digits = null) {

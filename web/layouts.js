@@ -1,19 +1,28 @@
 import { coins } from './data.js';
 import { validInterval, intervalName } from './intervals.js';
 import { scales } from './scales.js';
+import { validProfile } from './profile.js';
+import { styles, validView } from './prices.js';
+import { isMarket } from './markets.js';
 import { validate } from './library.js';
 import { icon } from './icons.js';
 
 const $=id=>document.getElementById(id);
 const isAsset=id=>coins.some(c=>c.id===id);
 const point=p=>Number.isFinite(p?.time) && Number.isFinite(p?.price);
+const validPeer=p=>!p || ((p.source==='market'?isMarket(p.symbol):['demo','kraken'].includes(p.source) && isAsset(p.symbol)) &&
+  validInterval(p.minutes) && Object.hasOwn(styles,p.style) && validView(p) &&
+  [p.stacked,p.range,p.cursor].every(x=>typeof x==='boolean') &&
+  Number.isSafeInteger(p.count) && p.count>0 && Number.isFinite(p.endTime) &&
+  Array.isArray(p.items) && p.items.every(i=>!validate(i)));
 
 export function validLayout(v) {
   return v && typeof v.name==='string' && !!v.name.trim() && v.name.length<=48 &&
     (v.source==='csv' ? v.symbol==='CSV' && typeof v.fileId==='string' :
-      ['demo','kraken'].includes(v.source) && isAsset(v.symbol)) &&
+      v.source==='market'?isMarket(v.symbol):['demo','kraken'].includes(v.source) && isAsset(v.symbol)) &&
     (validInterval(v.minutes) || (v.source==='csv' && v.minutes===0)) &&
-    ['candles','line','area'].includes(v.style) && Number.isInteger(v.mode) && !!scales[v.mode] &&
+    Object.hasOwn(styles,v.style) && validView(v) && validPeer(v.peer) && (!v.profile || validProfile(v.profile)) &&
+    Number.isInteger(v.mode) && !!scales[v.mode] &&
     Array.isArray(v.watch) && v.watch.length>0 && v.watch.every(isAsset) &&
     Array.isArray(v.items) && v.items.every(i=>!validate(i)) &&
     Array.isArray(v.compare) && v.compare.length<=4 &&
@@ -81,7 +90,7 @@ export class LayoutManager {
       row.innerHTML='<button class="rowTitle"><strong></strong><small></small><small></small></button>';
       row.querySelector('strong').textContent=v.name;
       const details=row.querySelectorAll('small');
-      details[0].textContent=[v.source==='kraken'?'Kraken':v.source==='csv'?'File':'Demo',v.symbol,intervalName(v.minutes),scales[v.mode]].join(' · ');
+      details[0].textContent=[v.source==='kraken'?'Kraken':v.source==='csv'?'File':v.source==='market'?'Snapshot':'Demo',v.symbol,intervalName(v.minutes),scales[v.mode]].join(' · ');
       details[1].textContent=v.items.length+' studies · '+v.marks.length+' drawings'+(v.compare.length?' · '+v.compare.length+' comparisons':'');
       row.firstChild.onclick=()=>this.use(v);
       const button=(title,glyph,action,confirm=false)=>{

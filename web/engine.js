@@ -69,6 +69,25 @@ export async function createEngine(bytes) {
     summary(rows) {
       return run([rows], 6, (...args) => api.bc_summary(...args) && 6);
     },
+    profile(rows, bins, percent) {
+      const length = 7 + bins * 2;
+      return run([rows], length, (...args) => api.bc_profile(...args, bins, percent) && length);
+    },
+    heikin(rows) {
+      return run([rows], rows.length, (...args) => api.bc_heikin(...args) && rows.length);
+    },
+    columns(rows, kind, box, reversal = 3) {
+      for (let capacity = 8192; capacity <= 524288; capacity *= 4) {
+        let written;
+        const data = run([rows], capacity * 6, (...args) => {
+          written = api.bc_columns(...args, kind, box, reversal);
+          if (written < -1) throw new Error('Invalid price chart settings.');
+          return written > 0 ? written * 6 : 1;
+        });
+        if (written >= 0) return written ? data : new Float64Array();
+      }
+      return null;
+    },
     frame(rows, lines, width, ticks) {
       const length = 4 + Math.min(rows.length / 6, width) * 12;
       return run([rows, lines], length, (...args) =>

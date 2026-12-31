@@ -1,5 +1,7 @@
 import { compute, visibleFrame, paintStudies, formatValue } from './plots.js';
 import { forward, inverse, paintComparison } from './scales.js';
+import { lowerBound, drawSpecial } from './prices.js';
+import { paintProfile } from './profile.js';
 const bg = '#0e1117', grid = '#202630', muted = '#94a0b3', up = '#19b997', down = '#fa5366';
 export const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 export const money = (n, digits) => Number.isFinite(n)
@@ -23,20 +25,25 @@ export class Chart {
     this.events = events;
     this.style = 'candles';
     this.scaleMode = 0;
+    this.boxes = {};
+    this.reversal = 3;
     this.comparisons = [];
     this.tool = 'cross';
     this.hidden = this.snap = false;
     this.marks = [];
     this.redo = [];
     this.stage = canvas.parentElement;
-    new ResizeObserver(() => this.paint()).observe(this.stage);
+    this.observer = new ResizeObserver(() => this.paint());
+    this.observer.observe(this.stage);
     this.bind();
   }
 
   load(rows, coin, items, marks, preserve = false, interval = 0, frames = null) {
     const old = this.total;
     const behind = old - this.end;
+    if (coin.id!==this.coin?.id) this.boxes={};
     this.coin = coin;
+    this.derived = this.distribution = this.linkedTime = null;
     this.rows = rows;
     this.total = this.limit = rows.length / 6;
     this.interval = interval;
@@ -64,12 +71,29 @@ export class Chart {
     this.window(this.count, follow ? this.total : start+this.count);
   }
   reset() {
+    this.auto();
     this.window(Math.max(36, Math.round((this.canvas.clientWidth - 90) / 7.8)), this.limit);
   }
-  window(count, end) {
-    this.count = clamp(Math.round(count), Math.min(8, this.limit), this.limit);
+  auto() {
+    this.manual=null;
+    this.events.scale?.(false);
+    this.paint();
+  }
+  adjust(factor, bounds=this.manual || this.view, shift=0) {
+    const [lo,hi]=Array.isArray(bounds)?bounds:[bounds.low,bounds.high];
+    const mid=(hi+lo)/2+shift;
+    const minSpan=Math.max(Math.abs(mid)*1e-10,1e-16);
+    const span=clamp((hi-lo)*factor,minSpan,this.scaleMode===1?50:Math.max(1,Math.abs(mid))*1e5);
+    if (!Number.isFinite(span+mid)) return;
+    this.manual=[mid-span/2,mid+span/2];
+    this.events.scale?.(true);
+    this.paint();
+  }
+  window(count, end, emit=true) {
+    this.count = clamp(Math.round(count), Math.min(emit?8:1, this.limit), this.limit);
     this.end = clamp(Math.round(end), this.count, this.limit);
     this.start = this.end - this.count;
+    if (emit) this.events.range?.(this);
     this.paint();
   }
   zoom(factor, center = 1) {
@@ -111,7 +135,8 @@ export class Chart {
     const { canvas, ctx: c, rows, studies, start, end, count, coin } = this;
     const dpr = Math.min(devicePixelRatio || 1, 3);
     const paneCount = studies.panes.length;
-    const height = Math.max(this.stage.clientHeight, 300 + 128*paneCount);
+    const compactPanes=this.stage.clientHeight<440;
+    const height = Math.max(this.stage.clientHeight, compactPanes?216+105*paneCount:300+128*paneCount);
     canvas.style.height = height + 'px';
     const width = canvas.clientWidth;
     if (width < 130 || height < 80) return;
@@ -129,7 +154,7 @@ export class Chart {
     const axis = Math.ceil(Math.max(mobile ? 65 : 80, c.measureText(money(rows[end * 6 - 2], coin.digits)).width + 15));
     const w = width - axis;
     const bottom = height - 29;
-    const paneHeight = paneCount ? Math.max(128, Math.min(190, Math.floor(bottom * Math.min(.2, .55 / paneCount)))) : 0;
+    const paneHeight = paneCount ? Math.max(compactPanes?105:128, Math.min(190, Math.floor(bottom * Math.min(.2, .55 / paneCount)))) : 0;
     const divider = bottom - paneHeight*paneCount;
     const volume = studies.volumes.length ? Math.round(divider * .175) : 0;
     const labels = this.collapsed ? 0 : studies.overlays.length + studies.volumes.length;
@@ -141,7 +166,7 @@ export class Chart {
     const ticks = Math.max(2, Math.floor(priceH / (mobile ? 42 : 48)));
     const a = start * 6, b = end * 6;
     const mode=this.scaleMode;
-    const key = [start, end, this.limit, plotW, ticks, future,mode].join('/');
+    const key = [start, end, this.limit, plotW, ticks, future,mode,this.style,this.boxes[this.style],this.reversal,this.manual,this.profile?.enabled].join('/');
     if (this.key !== key || this.previous !== studies) {
       this.projection = visibleFrame(this, plotW, ticks, future);
       this.key = key;
@@ -149,44 +174,67 @@ export class Chart {
     }
     const f = this.projection.frame;
     const [low, high, step] = f;
-    const x = i => (i - start + .5) * plotW / count;
+    const {series}=this.projection;
+    const {map,data}=series;
+    const slots=data.length/6;
+    const slot = pos => clamp(Math.floor(pos / plotW * slots),0,slots-1);
+    const x = i => {
+      if (!map || i<start || i>=end) return (i-start+.5)*plotW/count;
+      return (Math.min(slots-1,lowerBound(data,rows[i*6]))+.5)*plotW/slots;
+    };
     const py = value => top + priceH * value;
     const base=this.projection.base;
     const axisY = value => py((high-value)/(high-low));
     const y = price => axisY(forward(price,mode,base));
     const axisAt = pos => high - (high-low)*(pos-top)/priceH;
     const priceAt = pos => inverse(axisAt(pos),mode,base);
-    const index = pos => clamp(start + Math.floor(pos / plotW * count), start, end - 1);
-    this.view = { w, plotW, priceAt, x, y, index, bottom, divider,base };
+    const index = pos => map?map[slot(pos)]:start+slot(pos);
+    this.view = { w, plotW, priceAt, x, y, index, bottom, divider,base,low,high,top,priceH };
     const p = this.cursor;
     const hover = p && !this.drag && p.x >= 0 && p.x < w && p.y >= 0 && p.y < bottom;
-    const selected = hover ? index(p.x) : end - 1;
-    const cursorLeft = clamp(x(selected) - 66, 0, Math.max(0, w - 132));
+    const linked=this.linkedTime;
+    const match=linked==null?-1:lowerBound(rows,linked+1,end)-1;
+    const shared=!hover && match>=start && linked<rows[match*6]+(this.interval*60||this.frames?.step||1);
+    const selected = hover ? index(p.x) : shared ? match : end - 1;
+    const cursorX=map && hover ? (slot(p.x)+.5)*plotW/slots : x(selected);
+    const cursorLeft = clamp(cursorX - 66, 0, Math.max(0, w - 132));
+    const selectedSlot=hover?slot(p.x):shared?slot(cursorX):slots-1;
+    this.readout=data.subarray(selectedSlot*6,selectedSlot*6+6);
 
     c.fillStyle = muted;
     c.textAlign = 'left';
-    const last = rows[b - 2];
+    const last = data[data.length-2];
+    if (this.manual || (p && p.x>=w)) {
+      c.fillStyle=this.manual?'#151f30':'#141a24';
+      c.fillRect(w,0,axis,divider);
+      c.fillStyle=muted;
+    }
     const digits = mode===1 ? coin.digits : Math.min(14,Math.max(mode>=2?2:coin.digits,Math.ceil(-Math.log10(step))+(step<1?1:0)));
     const display = (price,tick=false) => {
       const value = mode>=2 ? forward(price,mode,base) : price;
       return money(value,tick || mode>=2 ? digits : coin.digits)+(mode===2?'%':'');
     };
-    for (let i = Math.ceil(axisAt(divider - 14) / step); i <= Math.floor(axisAt(12) / step); i++) {
+    const firstTick=Math.ceil(axisAt(divider-14)/step);
+    for (let n=0; n<200 && firstTick+n<=Math.floor(axisAt(12)/step); n++) {
+      const i=firstTick+n;
       const value = i * step, pos = crisp(axisY(value));
       this.stroke(0, pos, w, pos, grid);
       if (hover && Math.abs(p.y - pos) < 18) continue;
       if (end !== this.limit || Math.abs(y(last) - pos) > 17) c.fillText(display(inverse(value,mode,base),true), w+8,pos,axis-11);
     }
     const maxTicks = Math.max(1, Math.floor(plotW / (mobile ? 68 : 89)));
-    const rough = count / maxTicks;
+    const rough = slots / maxTicks;
     const stride = [1, 2, 3, 4, 6, 8, 12, 24, 48, 72, 96, 144, 288, 576, 1008, 2016, 4032, 8064, 16128, 32256, 64512]
       .find(n => n >= rough * .88) || Math.ceil(rough);
     const intraday = (rows[b - 6] - rows[a]) / maxTicks < 86400;
-    let previousDay;
+    let previousDay,previousPos=-100,previousIndex;
     c.textAlign = 'center';
-    for (let i = Math.ceil(start / stride) * stride; i < end; i += stride) {
-      const pos = crisp(x(i));
-      if (pos < 21 || pos > w - 20) continue;
+    for (let n=map?0:Math.ceil(start/stride)*stride; n<(map?slots:end); n+=stride) {
+      const i=map?map[n]:n;
+      const pos=crisp(map?(n+.5)*plotW/slots:x(i));
+      if (pos < 21 || pos > w - 20 || i===previousIndex || pos-previousPos<(mobile?58:68)) continue;
+      previousIndex=i;
+      previousPos=pos;
       this.stroke(pos, 0, pos, bottom, grid);
       if (hover && pos >= cursorLeft - 25 && pos < cursorLeft + 157) continue;
       const day = Math.floor(rows[i * 6] / 86400);
@@ -198,13 +246,21 @@ export class Chart {
     this.stroke(w + .5, 0, w + .5, bottom, '#292f39');
     this.stroke(0, bottom + .5, width, bottom + .5, '#292f39');
 
+    this.profileStats=paintProfile(this);
+    c.save();
+    c.beginPath();
+    c.rect(0,0,w,divider);
+    c.clip();
     const spacing = plotW / ((f.length - 4) / 12);
     const body = Math.max(1, Math.floor(spacing * .76));
     for (let i = 4; i < f.length; i += 12) {
       const pos = crisp(f[i] * plotW);
       const color = f[i + 4] <= f[i + 1] ? up : down;
       const left = Math.round(pos - body / 2);
-      if (this.style === 'candles') {
+      if (series.warning) break;
+      if (this.style==='kagi' || this.style==='pnf') {
+        drawSpecial(this,(i-4)/12,pos,body,color);
+      } else if (this.style !== 'line' && this.style !== 'area') {
         this.stroke(pos, py(f[i + 2]), pos, py(f[i + 3]), color);
         const o = py(f[i + 1]), close = py(f[i + 4]);
         c.fillStyle = color;
@@ -234,7 +290,8 @@ export class Chart {
         c.fill();
       }
     };
-    if (this.style !== 'candles') path(4, '#6b9fff', py, 2, this.style === 'area');
+    if (this.style==='area' || this.style==='line') path(4, '#6b9fff', py, 2, this.style === 'area');
+    c.restore();
     const panes = paintStudies(this, {axis, volume, paneHeight, hover, cursor:p});
     paintComparison(this);
 
@@ -248,8 +305,8 @@ export class Chart {
       this.tag(display(level),w,pos,axis,'#edb455','#14181f');
       positions.push(pos);
     }
-    if (end === this.limit) {
-      const color = last >= rows[b - 5] ? up : down;
+    if (end === this.limit && !series.warning && y(last)>10 && y(last)<divider-10) {
+      const color = last >= data[data.length-5] ? up : down;
       this.stroke(0, crisp(y(last)), w, crisp(y(last)), color, 1, [3, 4]);
       this.tag(display(last), w, y(last), axis, color, '#071415');
     }
@@ -261,8 +318,12 @@ export class Chart {
     if (this.anchor && this.cursor) this.drawMark({ tool: this.tool, a: this.anchor, b: this.point(this.cursor) });
     c.restore();
 
+    if (shared) {
+      this.stroke(crisp(cursorX),0,crisp(cursorX),bottom,'#84b2fb',1,[4,4]);
+      this.tag(dateLabel(rows[selected*6],true,true,this.interval<1),cursorLeft,bottom+14,132,'#38537c');
+    }
     if (hover) {
-      const pos = crisp(x(selected));
+      const pos = crisp(cursorX);
       this.stroke(pos, 0, pos, bottom, '#9199aa', 1, [4, 4]);
       this.stroke(0, crisp(p.y), w, crisp(p.y), '#9199aa', 1, [4, 4]);
       const pane = panes.findLast(pane => p.y >= pane.top);
@@ -333,7 +394,19 @@ export class Chart {
   bind() {
     const el = this.canvas;
     const position = e => ({ x: e.offsetX, y: e.offsetY });
+    const ruler = e => this.view && e.offsetX>=this.view.w && e.offsetY<this.view.divider;
+    const hint = e => {
+      el.style.cursor=ruler(e)?'ns-resize':'';
+      if (ruler(e)) el.title='Drag up to expand, down to compress. Double-click to fit prices.';
+      else el.removeAttribute('title');
+    };
+    el.ondblclick=e=>{ if (ruler(e)) { e.preventDefault(); this.auto(); } };
     el.addEventListener('wheel', e => {
+      if (ruler(e)) {
+        e.preventDefault();
+        this.adjust(e.deltaY>0?1.15:1/1.15);
+        return;
+      }
       if (!this.view || (this.stage.scrollHeight>this.stage.clientHeight && !e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
       this.zoom(e.deltaY > 0 ? 1.15 : .86, clamp(e.offsetX / this.view.plotW, 0, 1));
@@ -341,10 +414,19 @@ export class Chart {
     el.onpointerdown = e => {
       if (!this.view || e.button !== 0 || !e.isPrimary) return;
       const p = this.cursor = position(e);
+      if (ruler(e)) {
+        e.preventDefault();
+        el.setPointerCapture(e.pointerId);
+        this.drag={ruler:true,y:p.y,bounds:this.manual || this.view};
+        el.style.cursor='ns-resize';
+        this.events.cursor?.(null);
+        return;
+      }
       if (p.x > this.view.w || p.y > this.view.bottom) return;
       el.setPointerCapture(e.pointerId);
       if (this.tool === 'cross') {
-        this.drag = { x: p.x, end: this.end };
+        this.drag = { x:p.x, y:p.y, end:this.end, bounds:this.manual,
+          scroll:this.stage.scrollTop, touchY:e.pointerType==='touch'?e.clientY:null };
         el.style.cursor = 'grabbing';
       } else if (p.y < this.view.divider) {
         if (this.anchor || this.tool === 'horizontal') this.finish(p);
@@ -358,18 +440,48 @@ export class Chart {
     el.onpointermove = e => {
       if (!this.view || !e.isPrimary) return;
       this.cursor = position(e);
-      if (this.drag) {
+      if (this.drag?.ruler) {
+        const dy=e.offsetY-this.drag.y;
+        if (Math.abs(dy)>2 || this.drag.moved) {
+          this.drag.moved=true;
+          this.adjust(Math.exp(clamp(dy/Math.max(110,this.view.priceH*.42),-6,6)),this.drag.bounds);
+        }
+      } else if (this.drag) {
+        const d=this.drag;
+        if (d.touchY!=null && this.stage.scrollHeight>this.stage.clientHeight && (!d.bounds || d.y>=this.view.divider)) {
+          const dy=d.touchY-e.clientY;
+          if (d.scrolling==null && Math.hypot(e.offsetX-d.x,dy)>5) d.scrolling=Math.abs(dy)>Math.abs(e.offsetX-d.x);
+          if (d.scrolling) {
+            this.stage.scrollTop=d.scroll+dy;
+            return;
+          }
+        }
+        if (this.drag.bounds) {
+          const [lo,hi]=this.drag.bounds;
+          this.adjust(1,this.drag.bounds,(e.offsetY-this.drag.y)*(hi-lo)/this.view.priceH);
+        }
         const delta = (this.drag.x - e.offsetX) * this.count / this.view.plotW;
-        this.window(this.count, this.drag.end + delta);
-      } else this.paint();
+        if (Math.round(this.drag.end+delta)!==this.end) this.window(this.count, this.drag.end + delta);
+        else this.paint();
+      } else {
+        hint(e);
+        this.events.cursor?.(e.offsetX<this.view.w && e.offsetY<this.view.bottom ?
+          this.rows[this.view.index(e.offsetX)*6] : null);
+        this.paint();
+      }
     };
     el.onpointerup = e => {
       if (!e.isPrimary) return;
       const p = position(e);
-      if (this.anchor && Math.hypot(this.origin.x - p.x, this.origin.y - p.y) > 5) this.finish(p);
+      if (this.drag?.ruler) {
+        if (e.pointerType==='touch' && !this.drag.moved) {
+          if (performance.now()-(this.tap??-1000)<320) this.auto();
+          this.tap=performance.now();
+        }
+      } else if (this.anchor && Math.hypot(this.origin.x - p.x, this.origin.y - p.y) > 5) this.finish(p);
       this.drag = null;
       this.cursor = p;
-      el.style.cursor = '';
+      hint(e);
       this.paint();
     };
     el.onpointercancel = () => {
@@ -377,7 +489,7 @@ export class Chart {
       el.style.cursor = '';
       this.paint();
     };
-    el.onpointerleave = () => { this.cursor = null; this.paint(); };
+    el.onpointerleave = () => { this.cursor = null; this.events.cursor?.(null); this.paint(); };
   }
   finish(p) {
     const b = this.point(p);

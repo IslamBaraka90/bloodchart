@@ -23,8 +23,8 @@ export class FrameBook {
     const seconds = secondsFor(minutes);
     if (!this.series.has(minutes)) {
       if (this.raw) {
-        const csv=this.asset.id==='CSV';
-        if ((csv || this.step!==300) && (seconds < this.step || seconds % this.step)) return {state:'Unavailable for CSV'};
+        const csv=this.asset.id==='CSV' || this.asset.market;
+        if ((csv || this.step!==300) && (seconds < this.step || seconds % this.step)) return {state:this.asset.market?'Unavailable at this resolution':'Unavailable for CSV'};
         if (!csv && minutes<1) return {state:'CSV only'};
         const rows = csv ? this.engine.candles(this.raw,minutes) : demoBars(this.engine,this.raw,minutes);
         this.series.set(minutes,{rows, confirmed:this.raw.at(-6)+this.step});

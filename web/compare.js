@@ -22,7 +22,7 @@ export class ComparePanel {
   apply(next,reload=false) {
     const {source,coin,stream}=this.context();
     const old=this.chart.comparisons;
-    if (source==='csv') next=[];
+    if (source==='csv' || source==='market') next=[];
     this.chart.comparisons=next.filter(s=>s.id!==coin.id).map(({id,color})=>{
       const existing=!reload && old.find(s=>s.asset.id===id);
       if (existing) { existing.color=color; return existing; }
@@ -106,6 +106,7 @@ export class ComparePanel {
   }
   open() {
     const {source,coin}=this.context();
+    if (source==='market') return this.notify('Use Split to compare global markets. Overlays support Demo and Kraken.');
     if (source==='csv') return this.notify('Select Demo or Kraken to compare market symbols.');
     let next=this.selection();
     this.modal('Compare symbols',`<section class="manager">

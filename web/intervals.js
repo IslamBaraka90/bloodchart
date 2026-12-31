@@ -49,7 +49,7 @@ export function customPicker(modal,mode,file,current,recent,choose,remove) {
     <small id="intervalInfo" role="status"></small>
     <button type="submit" class="apply">Apply interval</button>
     <div class="recentIntervals"></div>
-    <small>${mode==='csv'?'Use a multiple of the original bar length.':mode==='demo'?'Demo includes simulated minute bars. Seconds require a CSV file.':'Uses the largest compatible Kraken interval. History varies by interval.'}</small>
+    <small>${mode==='csv'?'Use a multiple of the original bar length.':mode==='demo'?'Demo includes simulated minute bars. Seconds require a CSV file.':mode==='market'?'Uses available snapshot candles. Custom multiples group in UTC.':'Uses the largest compatible Kraken interval. History varies by interval.'}</small>
     </form>`);
   const length=$('customLength'), unit=$('customUnit');
   length.value=current>=1?current:10;

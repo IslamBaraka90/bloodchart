@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { markets } from './markets.mjs';
 
 const root = new URL('../web/', import.meta.url);
 const types = {
@@ -9,6 +10,7 @@ const types = {
 };
 export const server = createServer(async (request, response) => {
   const path = request.url.split('?')[0];
+  if (path.startsWith('/api/')) return markets(request,response);
   const file = path === '/' ? 'index.html' : path.slice(1);
   const type = types[file.split('.').at(-1)];
   if (type && /^[\w-]+\.\w+$/.test(file)) {

@@ -443,3 +443,74 @@ kbd { border: 1px solid #3b4556; border-radius: 4px; font: inherit; font-size: 1
   #intervalMenu svg { display:none; }
   .customLabel { max-width:44px; overflow:hidden; text-overflow:ellipsis; }
 }
+
+/* Independent price panes share a time cursor, never a price axis. */
+#chartsGrid, #primary, #peer { display:flex; flex:1; min-height:0; min-width:0; }
+#primary, #peer { flex-direction:column; }
+#chartsGrid.stacked { flex-direction:column; }
+#chartsGrid.paired { gap:2px; background:#333f52; }
+#primary, #peer { background:var(--bg); }
+#peerStage { position:relative; flex:1; min-height:0; min-width:0; overflow:hidden auto; scrollbar-width:thin; }
+#peerPlot { display:block; position:absolute; width:100%; height:100%; cursor:crosshair; }
+#plot, #peerPlot { touch-action:none; }
+#peerTools,.viewInfo { min-height:32px; gap:4px; padding:2px 8px; display:flex; align-items:center; background:#111720; border-bottom:1px solid var(--line); overflow:auto hidden; scrollbar-width:thin; }
+#peerTools button,.viewInfo button { height:26px; font-size:12px; padding:0 6px; flex:none; }
+#peerLegend, #peerNotice { position:absolute; top:10px; left:12px; font-size:12px; pointer-events:none; text-shadow:0 0 4px var(--bg); max-width:calc(100% - 88px); }
+#peerNotice { top:auto; bottom:38px; padding:4px 7px; color:#ffc983; background:#211d19e6; border-radius:5px; }
+#derived, #peerDerived { color:#98bdff; }
+#profileStats { color:#ffcc7c; white-space:pre; }
+.viewInfo button.warning { color:#ff987c; }
+#autoScale[aria-pressed=false], #peerAuto[aria-pressed=false] { color:#ffc983; background:#47341f80; }
+#autoScale,#profile,#split { margin-right:2px; }
+#clock { margin-right:10px; }
+#ranges { min-width:0; overflow:auto hidden; scrollbar-width:none; }
+footer button { flex:none; }
+#workspace { container-type:inline-size; }
+@container (max-width:970px) { .footerText { display:none; } }
+@container (max-width:810px) { #clock { display:none; } }
+@container (max-width:760px) { #chartsGrid { flex-direction:column; } .layoutLabel { display:none; } }
+@container (max-width:570px) {
+  footer { padding:0 4px; }
+  footer button { min-width:25px; padding:0 4px; }
+  #peerTools { gap:1px; padding:1px 3px; }
+  #peerTools button { padding:0 4px; min-width:24px; }
+}
+@media(max-width: 1130px) { #intervals {display:none;} .intervalLabel {display:inline;} }
+
+
+#ticker { min-width:0; max-width:100%; white-space:nowrap; }
+#ticker span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+#ticker small { flex:none; }
+#modal:has(#directory) { width:min(570px,95vw); }
+#directory { gap:8px; }
+#directory .flex { gap:8px; }
+#directory #query { flex:1; min-width:0; margin:0; }
+#assetGroups { display:flex; flex-wrap:wrap; gap:3px; }
+#assetGroups button { padding:0 7px; height:28px; font-size:12px; }
+#directory #results { height:min(46vh,420px); overflow:auto; scrollbar-width:thin; }
+#directory #results .item { padding:0 7px; gap:10px; height:50px; border-bottom:1px solid #242c37; }
+#directory .item span { flex:1; text-align:left; min-width:0; }
+#directory .item small { display:block; overflow:hidden; text-overflow:ellipsis; }
+#directory .item>small { max-width:45%; }
+#directory .item strong { font-weight:600; }
+#directory .item small { font-size:12px; }
+
+
+#peerLegend { white-space:pre-wrap; font-variant-numeric:tabular-nums; }
+#peerPanes span { position:absolute; left:12px; font-size:12px; color:#bac9e4; pointer-events:none; }
+#peerStage:is(.empty,.pending) > :not(#peerNotice) { visibility:hidden; }
+#peerStage:is(.empty,.pending) #peerNotice { top:40%; bottom:auto; }
+#peerSymbol { font-weight:600; background:#202630; }
+#peerSource { color:var(--muted); }
+#chartsGrid.paired #ohlc .wide { display:none; }
+#chartsGrid.paired #legend { gap:4px 7px; }
+#chartsGrid.paired #ohlc { font-size:11px; gap:5px; flex-wrap:wrap; }
+#chartsGrid.paired #ticker { font-size:13px; }
+#chartsGrid.paired #values { font-size:11px; }
+#chartsGrid.paired #peerLegend { font-size:11px; }
+@container (max-width:760px) {
+  #chartsGrid.paired #values { display:flex; gap:11px; overflow:auto hidden; max-width:calc(100% - 80px); pointer-events:auto; scrollbar-width:none; }
+  #chartsGrid.paired #values .studyLegend { flex:none; }
+  #chartsGrid.paired #values .readouts { display:none; }
+  #chartsGrid.paired #values .legendTools { display:none; }
+}

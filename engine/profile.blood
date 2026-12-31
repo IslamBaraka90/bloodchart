@@ -1,0 +1,70 @@
+namespace bloodchart
+
+/// Estimated volume at price. Header holds low, high, peak, POC index,
+/// first and last value-area indices, total. Pairs are up/down volume.
+/// Volume is uniform within a candle's high-low interval. A flat candle
+/// belongs to exactly one bin, including on the upper boundary.
+@export("bc_profile")
+pub fn volume_profile(rows: [f64], mut out: [f64], bins: u32, percent: f64) -> bool {
+    let size = bins.to_u64()
+    if rows.len() < WIDTH || rows.len() % WIDTH != 0 || bins < 1 || bins > 200 ||
+        !(percent > 0.0 && percent <= 100.0) || out.len() != 7 + size * 2 { return false }
+    for i in 0..out.len() { out[i] = 0.0 }
+    let lo = rows[3]
+    let hi = rows[2]
+    for i in 0..rows.len() / WIDTH {
+        lo = lo.min(rows[i * WIDTH + 3])
+        hi = hi.max(rows[i * WIDTH + 2])
+    }
+    if hi == lo {
+        lo -= hi.abs().max(0.000001) * 0.001
+        hi += hi.abs().max(0.000001) * 0.001
+    }
+    let step = (hi - lo) / size.to_f64()
+    if !step.is_finite() || step <= 0.0 { return false }
+    out[0] = lo
+    out[1] = hi
+    for i in 0..rows.len() / WIDTH {
+        let k = i * WIDTH
+        let a = (rows[k + 3] - lo) / step
+        let b = (rows[k + 2] - lo) / step
+        let volume = rows[k + 5]
+        let side: u64 = if rows[k + 4] >= rows[k + 1] { 7 } else { 8 }
+        out[6] += volume
+        let first = std.num.min(a.floor().to_u64(), size - 1)
+        let end = std.num.min(b.floor().to_u64() + 1, size)
+        if a == b { out[side + first * 2] += volume }
+        else {
+            for j in first..end {
+                let overlap = b.min(j.to_f64() + 1.0) - a.max(j.to_f64())
+                out[side + j * 2] += volume * overlap / (b - a)
+            }
+        }
+    }
+    let peak: u64 = 0
+    for j in 0..size {
+        let quantity = out[7 + j * 2] + out[8 + j * 2]
+        if quantity > out[2] {
+            peak = j
+            out[2] = quantity
+        }
+    }
+    let first = peak
+    let last = peak
+    let found = out[2]
+    while found < out[6] * percent / 100.0 && (first > 0 || last + 1 < size) {
+        let below = if first > 0 { out[5 + first * 2] + out[6 + first * 2] } else { -1.0 }
+        let above = if last + 1 < size { out[9 + last * 2] + out[10 + last * 2] } else { -1.0 }
+        if above > below || (above == below && last - peak <= peak - first) {
+            last += 1
+            found += above
+        } else {
+            first -= 1
+            found += below
+        }
+    }
+    out[3] = peak.to_f64()
+    out[4] = first.to_f64()
+    out[5] = last.to_f64()
+    true
+}

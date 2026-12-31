@@ -11,6 +11,10 @@ import { forward, inverse, compareWindow } from '../web/scales.js';
 import { demoBars, intervalName, restriction, krakenStep, visibleAt } from '../web/intervals.js';
 import { aggregatePeriod } from '../web/data.js';
 import { parseCSV, coins, demoQuotes, intervals } from '../web/data.js';
+import { priceSeries } from '../web/prices.js';
+import { matchingWindow } from '../web/split.js';
+import { normalizeHistory } from '../scripts/markets.mjs';
+import { snapshotRows } from '../web/markets.js';
 
 const bytes = await readFile(new URL('../web/engine.wasm', import.meta.url));
 const engine = await createEngine(bytes);
@@ -384,4 +388,80 @@ test('comparison bases follow the first shared bar and respect missing or replay
   assert.equal(compareWindow(chart,bounds).overlays.length,0);
   chart.start=2;chart.end=4;
   assert.equal(compareWindow(chart,bounds).base,105);
+});
+
+test('manual scales preserve the horizontal geometry in all four coordinate systems',()=>{
+  const rows=engine.candles(engine.demo(coins[0],200),15);
+  for (let mode=0;mode<4;mode++) {
+    const info=[NaN,NaN,mode,rows[4]];
+    const auto=engine.frame(rows,Float64Array.from(info),100,6);
+    const mid=(auto[0]+auto[1])/2;
+    const fixed=engine.frame(rows,Float64Array.of(...info,(mid+auto[0])/2,(mid+auto[1])/2,1),100,6);
+    for (let i=4;i<auto.length;i+=12) {
+      assert.equal(auto[i],fixed[i]);
+      assert.ok(Math.abs((fixed[i+3]-fixed[i+2])-2*(auto[i+3]-auto[i+2]))<1e-9);
+      assert.equal(auto[i+5],fixed[i+5]);
+    }
+  }
+});
+
+test('visible volume sums to the source volume and the point of control is inside the value area',()=>{
+  const rows=engine.demo(coins[1],600);
+  for (const n of [8,36,120]) for (const pct of [1,70,100]) {
+    const a=engine.profile(rows,n,pct);
+    const total=engine.summary(rows)[4];
+    assert.ok(Math.abs(a.slice(7).reduce((x,y)=>x+y,0)-total)<total*1e-10);
+    assert.ok(a[4]<=a[3] && a[3]<=a[5]);
+    const covered=a.slice(7+2*a[4],9+2*a[5]).reduce((x,y)=>x+y,0);
+    assert.ok(covered/total>=pct/100-1e-9);
+  }
+  const flat=engine.profile(Float64Array.of(1,7,7,7,7,0),16,70);
+  assert.equal(flat[6],0);
+  assert.ok(flat.every(Number.isFinite));
+});
+
+test('synthetic prices honor replay cutoffs, preserve source rows and bound pathological gap sizes',()=>{
+  const rows=engine.demo(coins[0],250), original=rows.slice();
+  for (const style of ['heikin','renko','pnf','kagi','range']) {
+    const chart={engine,rows,coin:coins[0],style,interval:5,start:5,end:140,limit:140};
+    const prior=priceSeries(chart);
+    assert.ok(prior.synthetic);
+    assert.ok(prior.data[0]>=rows[30] && prior.data.at(-6)<=rows[139*6]);
+    const cut=priceSeries({...chart,rows:rows.slice(0,140*6)});
+    assert.deepEqual(prior.data,cut.data);
+    if (prior.map) prior.map.forEach((i,j)=>assert.equal(rows[i*6],prior.data[j*6]));
+  }
+  assert.deepEqual(rows,original);
+  assert.equal(engine.columns(rows,1,1e-12),null);
+  const minute=demoBars(engine,engine.demo(coins[0]),1);
+  const end=minute.length/6;
+  for (const style of ['renko','range']) {
+    const s=priceSeries({engine,rows:minute,coin:coins[0],interval:1,style,start:end-130,end,limit:end});
+    assert.ok(s.synthetic && s.data.length>0,style);
+  }
+});
+
+test('linked windows match different intervals, holes, history bounds and disjoint dates',()=>{
+  const chart=(times,interval)=>({rows:Float64Array.from(times.flatMap(t=>[t,1,1,1,1,1])),
+    limit:times.length,interval,start:0,end:times.length});
+  const a=chart([60,120,180,240],1), b=chart([0,180,360],3);
+  assert.deepEqual(matchingWindow(a,b),{count:2,end:2,partial:false});
+  assert.deepEqual(matchingWindow(b,a),{count:4,end:4,partial:true});
+  assert.equal(matchingWindow(chart([720],1),b),null);
+  assert.equal(matchingWindow(chart([120],1),chart([0,240],1)),null);
+  b.limit=1;
+  assert.equal(matchingWindow(a,b).end,1);
+});
+
+test('market snapshots normalize venue dates, omit invalid quotes and preserve missing volume as zero',()=>{
+  const result={meta:{exchangeTimezoneName:'Asia/Tokyo',currency:'JPY',instrumentType:'EQUITY'},
+    timestamp:[Date.UTC(2026,4,2,23)/1000,Date.UTC(2026,4,3,23)/1000,Date.UTC(2026,4,4,23)/1000],
+    indicators:{quote:[{open:[2,null,4],low:[1,2,3],high:[4,5,6],close:[3,4,5],volume:[100,50,null]}]}};
+  const data=normalizeHistory(result,1440);
+  assert.deepEqual(data.rows,[Date.UTC(2026,4,3)/1000,2,4,1,3,100,Date.UTC(2026,4,5)/1000,4,6,3,5,0]);
+  assert.equal(data.group,'Stocks');
+  assert.throws(()=>normalizeHistory(null,60),/No data/);
+  const stub=[0,2,4,1,3,100,1800,3,3,3,3,0];
+  assert.equal(snapshotRows(engine,stub,60).length,6);
+  assert.equal(snapshotRows(engine,stub,30).length,12);
 });

@@ -44,9 +44,12 @@ pub fn frame(rows: [f64], studies_data: [f64], mut out: [f64], pixels: u32, tick
     let columns = std.num.min(size, pixels.to_u64())
     // The dynamic library passes the visible price bounds of all overlays.
     // The original six-column batch remains available to 0.1 clients.
-    let bounds = studies_data.len() == 2 || studies_data.len() == 4
-    let mode = if studies_data.len() == 4 { studies_data[2] } else { 0.0 }
-    let base = if studies_data.len() == 4 { studies_data[3] } else { 1.0 }
+    // Seven fields avoid colliding with the legacy six-column study array.
+    let manual = studies_data.len() == 7
+    let axis = studies_data.len() == 4 || manual
+    let bounds = studies_data.len() == 2 || axis
+    let mode = if axis { studies_data[2] } else { 0.0 }
+    let base = if axis { studies_data[3] } else { 1.0 }
     if mode < 0.0 || mode > 3.0 || mode.floor() != mode || !base.is_finite() || base <= 0.0 { return 0 }
     if columns == 0 || ticks == 0 || (!bounds && studies_data.len() != size * STUDIES) ||
         out.len() < HEADER + COLUMN * columns { return 0 }
@@ -90,6 +93,11 @@ pub fn frame(rows: [f64], studies_data: [f64], mut out: [f64], pixels: u32, tick
     let extra = (span - (scale.high - scale.low)) * 0.5
     scale.high += extra + span * 0.085
     scale.low -= extra + span * 0.085
+    if manual {
+        scale.low = studies_data[4]
+        scale.high = studies_data[5]
+        if !(scale.high > scale.low) || !(scale.high - scale.low).is_finite() { return 0 }
+    }
     out[0] = scale.low
     out[1] = scale.high
     out[2] = tick_size(scale.high - scale.low, ticks)

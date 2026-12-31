@@ -61,6 +61,7 @@ export class StudyPanel {
     search.focus();
     const list = $('studyList');
     el.querySelector('[data-action=close]').onclick = $('done').onclick = () => el.close();
+    el.querySelector('[data-action=templates]').hidden=!!this.secondary;
     el.querySelector('[data-action=templates]').onclick = () => { el.close(); $('templates').click(); };
     this.listMessage = '';
     this.list();

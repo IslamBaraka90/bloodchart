@@ -16,6 +16,13 @@ const paths = {
   minus: 'M4 12h16',
   close: 'M5 5l14 14M19 5 5 19',
   candles: 'M7 3v4m0 9v5M4 7h6v9H4zM17 3v7m0 8v3m-3-11h6v8h-6z',
+  heikin: 'M6 4v4m0 9v4M3 8h6v9H3zM17 2v3m0 9v4m-3-13h6v9h-6zM9 12h5',
+  renko: 'M3 14h6v6H3zM9 8h6v6H9zM15 2h6v6h-6z',
+  kagi: 'M3 20V7h6v8h6V3h6v6',
+  range: 'M4 5h16M4 19h16M8 7v10M5 10l3-3 3 3M16 7v10m-3-3 3 3 3-3',
+  pnf: 'M4 4l5 5m0-5L4 9m0 3 5 5m0-5-5 5m10-8a3 3 0 1 0 6 0 3 3 0 1 0-6 0m0 9a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+  profile: 'M20 3v18M19 5h-7v3h7M19 8H4v4h15M19 12H8v4h11M19 16h-5v3h5',
+  split: 'M3 4h18v16H3zM12 4v16M5 14l4-5m6 1 4 4',
   line: 'M3 18 9 8l5 5 7-10',
   area: 'M3 20V15l6-7 5 5 7-10v17z',
   studies: 'M3 20V4m0 16h18M6 15l5-7 4 4 6-8M8 18v-1m5 1v-4m5 4v-6',
@@ -68,7 +75,7 @@ const marks = {
   DOT: Array.from({length: 6}, (_, i) => `<ellipse transform="rotate(${i*60} 12 12)" cx="12" cy="5.5" rx="3" ry="1.65"/>`).join('')
 };
 export function coinIcon(id, size = 21) {
-  const glyph = { DOGE: 'Ð', LTC: 'Ł', BCH: '₿', CSV: 'C', UNI: 'U' }[id];
+  const glyph = { DOGE: 'Ð', LTC: 'Ł', BCH: '₿', CSV: 'C', UNI: 'U' }[id] || id.slice(2).match(/[A-Z0-9]/)?.[0] || '•';
   const mark = marks[id] || `<text x="12" y="17.5" font-family="Arial" font-size="16" font-weight="bold">${glyph}</text>`;
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" text-anchor="middle" fill="white" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="${colors[id]}"/>${mark}</svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" text-anchor="middle" fill="white" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="${colors[id] || '#39558b'}"/>${mark}</svg>`;
 }
